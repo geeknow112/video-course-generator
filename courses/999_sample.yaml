@@ -13,7 +13,7 @@ voice:
   intonationScale: 1.0
   pitchScale: 0
   pauseLengthScale: 1.0
-subtitle: true            # 台本の各ページを、スライド下部の字幕枠に自動で入れる
+subtitle: false           # 字幕（画面下の読み上げ文）。このサンプルは出さない
 lessons:
   - id: 1-1
     title: ゼロトラストとは

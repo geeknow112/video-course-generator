@@ -1,0 +1,19 @@
+# 自動生成（npm run build-course -- it-terms）。直接は編集しない。用語の定義（glossary/it-terms/）を直す。
+id: 101_it_terms
+title: IT重要用語 聞き流し（試作）
+host: http://127.0.0.1:10101
+clarity: 1
+speakerId: 808373280
+silenceDuration: 0.6      # ページの切り替わりの間（秒）
+background: none
+voice:
+  speedScale: 1.1
+  intonationScale: 1.0
+  pitchScale: 0
+  pauseLengthScale: 1.0
+subtitle: false
+lessons:
+  - id: 1-1
+    title: マルウェア
+    script: scripts/101_it_terms/1-1_マルウェア.txt
+    slide: slides/101_it_terms/1-1_マルウェア.md

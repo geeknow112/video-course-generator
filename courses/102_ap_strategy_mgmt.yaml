@@ -1,0 +1,27 @@
+# 自動生成（npm run build-course -- ap-strategy-mgmt）。直接は編集しない。用語の定義（glossary/ap-strategy-mgmt/）を直す。
+id: 102_ap_strategy_mgmt
+title: 応用情報 ストラテジ・マネジメント 聞き流し（試作）
+host: http://127.0.0.1:10101
+clarity: 1
+speakerId: 808373280
+silenceDuration: 0.6      # ページの切り替わりの間（秒）
+background: none
+voice:
+  speedScale: 1.1
+  intonationScale: 1.0
+  pitchScale: 0
+  pauseLengthScale: 1.0
+subtitle: false
+lessons:
+  - id: 1-1
+    title: システム戦略
+    script: scripts/102_ap_strategy_mgmt/1-1_システム戦略.txt
+    slide: slides/102_ap_strategy_mgmt/1-1_システム戦略.md
+  - id: 2-1
+    title: プロジェクトの計画
+    script: scripts/102_ap_strategy_mgmt/2-1_プロジェクトの計画.txt
+    slide: slides/102_ap_strategy_mgmt/2-1_プロジェクトの計画.md
+  - id: 3-1
+    title: サービスの運用
+    script: scripts/102_ap_strategy_mgmt/3-1_サービスの運用.txt
+    slide: slides/102_ap_strategy_mgmt/3-1_サービスの運用.md
