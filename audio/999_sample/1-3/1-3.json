@@ -1,0 +1,31 @@
+{
+  "lecture_id": "1-3",
+  "total_pages": 4,
+  "total_duration": 45.294161458333335,
+  "pages": [
+    {
+      "page": 1,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-3\\1-3_page01.wav",
+      "duration": 4.700046875,
+      "text": "今回は、クラウドの責任共有モデルについて、三分で解説します。"
+    },
+    {
+      "page": 2,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-3\\1-3_page02.wav",
+      "duration": 12.362635416666667,
+      "text": "クラウドでは、セキュリティーの責任を、事業者と利用者で分けます。\nデータセンターやネットワークなどの基盤は、事業者の責任です。\nその上に置く、データ、アカウント、権限は、利用者の責任になります。"
+    },
+    {
+      "page": 3,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-3\\1-3_page03.wav",
+      "duration": 17.749661458333332,
+      "text": "サービスの種類によって、分かれ目が変わります。\nアイエーエーエスは、事業者が基盤までを守り、利用者はオーエス以上を管理します。\nパースは、オーエスまでを事業者が守り、利用者はアプリとデータを管理します。\nサースは、アプリまでを事業者が守り、利用者はデータと権限を管理します。"
+    },
+    {
+      "page": 4,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-3\\1-3_page04.wav",
+      "duration": 10.481817708333333,
+      "text": "まとめです。\nどのサービスでも、データと権限は、利用者の責任です。\n基盤の安全は事業者に任せられますが、設定ミスによる情報漏えいは、利用者側の問題です。"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "lecture_id": "1-1",
+  "total_pages": 4,
+  "total_duration": 57.041451247165526,
+  "pages": [
+    {
+      "page": 1,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-1\\1-1_page01.wav",
+      "duration": 4.251496598639456,
+      "text": "今回は、ゼロトラストについて、三分で解説します。"
+    },
+    {
+      "page": 2,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-1\\1-1_page02.wav",
+      "duration": 20.25736961451247,
+      "text": "これまでのセキュリティーは、社内ネットワークという壁で守る、境界防御が中心でした。\n壁の中は安全、という前提です。\nでも、これだと、一度入られると、中では自由に動かれてしまいます。\nゼロトラストは、場所を信用せず、アクセスのたびに確認する考え方です。"
+    },
+    {
+      "page": 3,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-1\\1-1_page03.wav",
+      "duration": 19.54843537414966,
+      "text": "ゼロトラストには、三つの考え方があります。\n一つ目は、常に検証すること。ユーザーも端末も、毎回確認します。\n二つ目は、最小権限。必要な権限だけを渡します。\n三つ目は、侵入前提。入られても被害が広がらない設計にします。"
+    },
+    {
+      "page": 4,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-1\\1-1_page04.wav",
+      "duration": 12.984149659863945,
+      "text": "まとめです。\n信頼するものを、場所から、確認へ変える。それがゼロトラストです。\n社内ネットワークからのアクセスでも、認証と端末の状態を見て、そのつど判断します。"
+    }
+  ]
+}

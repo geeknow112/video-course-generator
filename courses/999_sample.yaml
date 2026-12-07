@@ -1,0 +1,29 @@
+# 解説動画スタイルのサンプルコース（テーマ explainer・字幕あり・総集編）
+#   VOICEVOX なしで検証:  npm run course -- 999_sample --dry-run --concat
+#   本番:                 npm run course -- 999_sample --concat
+id: 999_sample
+title: 3分でわかる IT セキュリティとクラウド用語
+# 音声: AivisSpeech の「ほのか ノーマル」。起動してから実行する（AivisSpeech の利用条件・クレジットは README 参照）
+host: http://127.0.0.1:10101
+clarity: 1
+speakerId: 808373280
+silenceDuration: 0.3      # スライド間の余白（秒）。--padding / COURSE_PADDING で上書き可
+voice:
+  speedScale: 1.1         # --speed / COURSE_SPEED で上書き可
+  intonationScale: 1.0
+  pitchScale: 0
+  pauseLengthScale: 1.0
+subtitle: true            # 台本の各ページを、スライド下部の字幕枠に自動で入れる
+lessons:
+  - id: 1-1
+    title: ゼロトラストとは
+    script: scripts/999_sample/1-1_ゼロトラスト.txt
+    slide: slides/999_sample/1-1_ゼロトラスト.md
+  - id: 1-2
+    title: WAFとは
+    script: scripts/999_sample/1-2_WAF.txt
+    slide: slides/999_sample/1-2_WAF.md
+  - id: 1-3
+    title: クラウドの責任共有モデル
+    script: scripts/999_sample/1-3_責任共有.txt
+    slide: slides/999_sample/1-3_責任共有.md

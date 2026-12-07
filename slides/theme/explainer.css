@@ -1,0 +1,165 @@
+/* @theme explainer */
+/*
+ * 解説動画向け Marp テーマ（16:9 / 1920x1080）
+ *
+ *  - 背景: ダークネイビーのグラデーション（#0f172a → #1e293b）
+ *  - 上部: カテゴリバッジ（front matter の header:）＋ 大見出し（h1）
+ *  - 中央: 角丸の白カード。要点ボックス（.keypoint）、箇条書き、インライン SVG（.diagram）
+ *  - 右下: 立ち絵（assets/character.png）。ファイルが無くても余白が空くだけで崩れない
+ *  - 下部: 字幕枠（footer）。コース YAML に subtitle: true と書くと、台本の各ページが自動で入る
+ *
+ * 使い方: スライド先頭の front matter に `theme: explainer` と `header: カテゴリ名` を書く。
+ * 立ち絵は assets/character.png（透過 PNG 推奨）。差し替えは --character 変数ではなく、このファイルの
+ * `section::after` の url() を書き換える。
+ */
+@import 'default';
+
+section {
+  width: 1920px;
+  height: 1080px;
+  padding: 230px 500px 250px 100px;   /* 白カードの内側に収まる位置 */
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  color: #0f172a;
+  font-family: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', 'Meiryo', sans-serif;
+  font-size: 40px;
+  line-height: 1.55;
+  justify-content: flex-start;
+}
+
+/* 白カード（中央メインエリア）。x 60〜1460 / y 200〜850 */
+section::before {
+  content: '';
+  position: absolute;
+  left: 60px;
+  top: 200px;
+  width: 1400px;
+  height: 650px;
+  background: #ffffff;
+  border-radius: 32px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  z-index: 0;
+}
+
+/* 立ち絵（右下固定）。画像が無ければ何も描かれないだけ */
+section::after {
+  content: '';
+  position: absolute;
+  right: 30px;
+  bottom: 0;
+  width: 400px;
+  height: 760px;
+  background: url('../../assets/character.png') no-repeat right bottom / contain;
+  z-index: 2;
+}
+
+section > * { position: relative; z-index: 1; }
+
+/* カテゴリバッジ（front matter の header:） */
+header {
+  position: absolute;
+  top: 36px;
+  left: 60px;
+  right: auto;
+  padding: 4px 26px;
+  background: #38bdf8;
+  color: #0f172a;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.5;
+  border-radius: 999px;
+  z-index: 3;
+}
+
+/* 大見出し（上部ヘッダー） */
+h1 {
+  position: absolute;
+  top: 84px;
+  left: 60px;
+  width: 1400px;
+  margin: 0;
+  color: #f8fafc;
+  font-size: 62px;
+  font-weight: 800;
+  line-height: 1.2;
+  z-index: 3;
+}
+
+h2 { margin: 0 0 12px; color: #0f172a; font-size: 48px; }
+
+ul, ol { margin: 8px 0; padding-left: 1.2em; }
+li { margin: 6px 0; }
+li::marker { color: #0ea5e9; font-weight: 700; }
+strong { color: #0369a1; }
+code { background: #e2e8f0; color: #0f172a; border-radius: 6px; padding: 0 8px; font-size: 0.9em; }
+table { border-collapse: collapse; font-size: 34px; width: 100%; }
+th { background: #0f172a; color: #f8fafc; padding: 8px 16px; }
+td { border-bottom: 2px solid #e2e8f0; padding: 8px 16px; }
+
+/* 要点ボックス */
+.keypoint {
+  margin: 10px 0 14px;
+  padding: 14px 26px;
+  background: #e0f2fe;
+  border-left: 10px solid #0ea5e9;
+  border-radius: 12px;
+  font-weight: 700;
+}
+.keypoint.warn { background: #fef3c7; border-left-color: #f59e0b; }
+.keypoint.ng   { background: #fee2e2; border-left-color: #ef4444; }
+
+/* 2 カラム */
+.cols { display: flex; gap: 32px; }
+.cols > * { flex: 1; }
+
+/* インライン SVG / 図解を中央に */
+.diagram { display: flex; justify-content: center; align-items: center; margin: 4px 0; }
+.diagram svg { max-width: 100%; height: auto; }
+
+/* 表紙: 見出しをカード中央に大きく出す */
+section.title h1 {
+  position: relative;
+  top: auto;
+  left: auto;
+  width: auto;
+  margin-top: 130px;
+  color: #0f172a;
+  font-size: 84px;
+  text-align: center;
+}
+section.title p { text-align: center; color: #475569; }
+
+/* 字幕枠（下部）。Marp の footer を使う。x 60〜1460 / y 875〜1040 */
+footer {
+  position: absolute;
+  left: 60px;
+  bottom: 40px;
+  right: auto;
+  width: 1400px;
+  height: 165px;
+  box-sizing: border-box;
+  padding: 14px 32px;
+  display: flex;
+  align-items: center;
+  background: rgba(2, 6, 23, 0.82);
+  border: 2px solid #38bdf8;
+  border-radius: 20px;
+  color: #ffffff;
+  font-size: 38px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  z-index: 3;
+}
+/* 字幕が空のスライドでは枠を出さない */
+footer:empty { display: none; }
+
+/*
+ * 立ち絵なし（wide）: front matter に `class: wide` と書くと、白カード・見出し・字幕枠を
+ * 右端まで広げ、立ち絵の分の余白を詰める。字幕も広がるので3行に収まりやすい。
+ */
+section.wide { padding-left: 100px; padding-right: 100px; }
+section.wide table { display: table; width: 100%; font-size: 40px; }
+section.wide::before { width: 1800px; }
+section.wide::after { display: none; }
+section.wide:not(.title) h1 { width: 1800px; }
+section.wide footer { width: 1800px; }

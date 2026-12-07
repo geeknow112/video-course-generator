@@ -7,6 +7,52 @@
 import { execFileSync, execSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { splitPages } from './check-script';
+
+const THEME_DIR = path.resolve(__dirname, '..', '..', 'slides', 'theme');
+
+/** スライドの front matter の `theme:` に対応するカスタムテーマ CSS を、slides/theme/ から探す。 */
+function findThemeCss(markdown: string): string | null {
+  const fm = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  const name = fm?.[1].match(/^theme:\s*([^\s#]+)/m)?.[1];
+  if (!name || !fs.existsSync(THEME_DIR)) return null;
+  for (const file of fs.readdirSync(THEME_DIR)) {
+    if (!file.endsWith('.css')) continue;
+    const css = fs.readFileSync(path.join(THEME_DIR, file), 'utf-8');
+    if (new RegExp(`@theme\\s+${name}\\b`).test(css)) return path.join(THEME_DIR, file);
+  }
+  return null;
+}
+
+/** 台本のページ全文を、各スライドの `_footer` ディレクティブとして差し込む（字幕）。 */
+export function injectSubtitles(markdown: string, script: string): string {
+  const pages = splitPages(script);
+  const m = markdown.match(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/);
+  const head = m ? m[0] : '';
+  const body = markdown.slice(head.length);
+
+  let inFence = false;
+  let index = 0;
+  const out: string[] = [];
+  const pushSubtitle = () => {
+    const text = pages[index];
+    if (text === undefined) return;
+    const oneLine = text.replace(/\s*\r?\n\s*/g, ' ').replace(/--/g, '－－');
+    out.push(`<!-- _footer: ${JSON.stringify(oneLine)} -->`);
+  };
+  pushSubtitle();
+  for (const line of body.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+    if (!inFence && /^---[ \t]*$/.test(line)) {
+      index++;
+      out.push(line);
+      pushSubtitle();
+      continue;
+    }
+    out.push(line);
+  }
+  return head + out.join('\n');
+}
 
 /**
  * marp を起動するコマンド列を決める。
@@ -27,18 +73,36 @@ function quote(value: string): string {
   return `"${value}"`;
 }
 
-export function buildSlideHtml(sourcePath: string, htmlPath: string): void {
+export interface BuildOptions {
+  /** 指定すると、台本の各ページを字幕としてスライド下部に差し込む。 */
+  subtitleScript?: string;
+}
+
+export function buildSlideHtml(sourcePath: string, htmlPath: string, options: BuildOptions = {}): void {
   if (!fs.existsSync(sourcePath)) {
     throw new Error(`スライドのソースがありません: ${sourcePath}`);
   }
 
   fs.mkdirSync(path.dirname(htmlPath), { recursive: true });
 
+  const markdown = fs.readFileSync(sourcePath, 'utf-8');
+  const themeCss = findThemeCss(markdown);
+
+  // 字幕を差し込むときは、画像などの相対パスを保つため、ソースと同じフォルダに一時ファイルを作る
+  let input = sourcePath;
+  let temp: string | null = null;
+  if (options.subtitleScript) {
+    temp = sourcePath.replace(/\.md$/i, '.__subtitle.md');
+    fs.writeFileSync(temp, injectSubtitles(markdown, fs.readFileSync(options.subtitleScript, 'utf-8')), 'utf-8');
+    input = temp;
+  }
+
   const command = [
     marpCommand(),
-    quote(sourcePath),
+    quote(input),
     '--html',
     '--allow-local-files',
+    ...(themeCss ? ['--theme-set', quote(themeCss)] : []),
     '-o',
     quote(htmlPath),
   ].join(' ');
@@ -48,6 +112,8 @@ export function buildSlideHtml(sourcePath: string, htmlPath: string): void {
   } catch (error) {
     const stderr = (error as { stderr?: Buffer }).stderr?.toString().trim();
     throw new Error(`Marp の変換に失敗しました: ${sourcePath}${stderr ? `\n${stderr}` : ''}`);
+  } finally {
+    if (temp && fs.existsSync(temp)) fs.unlinkSync(temp);
   }
 
   if (!fs.existsSync(htmlPath)) {

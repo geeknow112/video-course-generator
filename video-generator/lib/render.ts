@@ -177,7 +177,7 @@ export async function renderLessonVideo(options: RenderOptions): Promise<void> {
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
     execFileSync(
       resolveFfmpeg(),
-      ['-y', '-loglevel', 'error', '-i', videoOnly, '-i', wavPath, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', outputPath],
+      ['-y', '-loglevel', 'error', '-i', videoOnly, '-i', wavPath, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-b:a', '192k', outputPath],
       { stdio: 'pipe' }
     );
 
