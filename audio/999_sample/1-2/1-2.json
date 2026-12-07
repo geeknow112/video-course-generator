@@ -1,0 +1,31 @@
+{
+  "lecture_id": "1-2",
+  "total_pages": 4,
+  "total_duration": 38.351395833333335,
+  "pages": [
+    {
+      "page": 1,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-2\\1-2_page01.wav",
+      "duration": 3.353291666666667,
+      "text": "今回は、WAFについて、三分で解説します。"
+    },
+    {
+      "page": 2,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-2\\1-2_page02.wav",
+      "duration": 9.460140625,
+      "text": "WAFは、ウェブアプリケーションファイアウォールの略です。\n利用者と、ウェブサーバーの間に置いて、通信の中身を見ます。\nそして、怪しいリクエストだけを止めます。"
+    },
+    {
+      "page": 3,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-2\\1-2_page03.wav",
+      "duration": 18.434651041666665,
+      "text": "WAFが止める代表的な攻撃は、二つあります。\n一つ目は、エスキューエルインジェクション。データベースを不正に操作する攻撃です。\n二つ目は、クロスサイトスクリプティング。偽のスクリプトを実行させる攻撃です。\n通常のファイアウォールでは、通信の中身までは見えません。そこがWAFの役割です。"
+    },
+    {
+      "page": 4,
+      "wav": "C:\\Users\\youre\\Documents\\git_repo\\video-course-generator\\audio\\999_sample\\1-2\\1-2_page04.wav",
+      "duration": 7.1033125,
+      "text": "まとめです。\nWAFは、ウェブアプリ専用の門番です。\n脆弱性の修正が間に合わないときの、時間かせぎにもなります。"
+    }
+  ]
+}
