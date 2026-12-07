@@ -68,6 +68,8 @@ export interface Course {
   voice?: VoiceParams;
   /** スライド間に挟む無音の秒数。 */
   silenceDuration: number;
+  /** 動く背景を使うか。'none' なら、スライドの背景そのままで動画にする。 */
+  background?: 'none' | 'network';
   /**
    * 音声の置き場所。
    *   nested … audio/<courseId>/<lessonId>/（新規コースはこちら）
@@ -88,6 +90,7 @@ interface RawCourse {
   clarity?: 1 | 2 | 3;
   voice?: VoiceParams;
   silenceDuration?: number;
+  background?: 'none' | 'network';
   audioLayout?: string;
   subtitle?: boolean | Partial<Subtitle>;
   lessons?: Partial<Lesson>[];
@@ -149,6 +152,7 @@ export function loadCourse(courseId: string): Course {
     clarity: raw.clarity,
     voice: raw.voice,
     silenceDuration: raw.silenceDuration ?? 0.5,
+    background: raw.background,
     audioLayout: layout,
     subtitle: parseSubtitle(raw.subtitle),
     lessons,

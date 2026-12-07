@@ -1,0 +1,29 @@
+# 応用情報技術者試験 ストラテジ系・マネジメント系。混同しやすい3語を、1章にまとめる。
+course:
+  id: 102_ap_strategy_mgmt
+  title: 応用情報 ストラテジ・マネジメント 聞き流し（試作）
+  speaker: 808373280
+  host: http://127.0.0.1:10101
+  label: 応用情報 試験対策
+  exam: 応用情報技術者試験
+  tags: [応用情報技術者試験, 試験対策]
+
+chapters:
+  - id: system_strategy
+    title: システム戦略
+    icon: building
+    qiita_tags: [ERP, SCM, CRM]
+    intro: この章では、経営を支える三つの仕組み、ERP、SCM、CRM、三つの違いを押さえます。
+    rule: 全社の資源ならERP。流れ全体ならSCM。顧客との関係ならCRM。
+  - id: pm_plan
+    title: プロジェクトの計画
+    icon: clipboard-list
+    qiita_tags: [プロジェクトマネジメント, WBS, ガントチャート]
+    intro: この章では、計画で使う三つの道具、WBS、ガントチャート、アローダイアグラム、三つの違いを押さえます。
+    rule: 作業を分けるのがWBS。期間を見るのがガントチャート。順序と最長の経路を見るのが、アローダイアグラム。
+  - id: service_mgmt
+    title: サービスの運用
+    icon: wrench
+    qiita_tags: [ITIL, ITサービスマネジメント, インシデント管理]
+    intro: この章では、ITILの運用管理から、インシデント管理、問題管理、変更管理、三つの違いを押さえます。
+    rule: 早く直すのがインシデント。原因を探すのが問題。変えるときの許可が変更。
