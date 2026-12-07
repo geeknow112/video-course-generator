@@ -189,7 +189,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  if (p === '/') return send(res, 200, PAGE, 'text/html; charset=utf-8');
+  if (p === '/') return send(res, 200, fs.readFileSync(path.join(ROOT, 'ui', 'index.html')), 'text/html; charset=utf-8');
   if (p === '/api/courses') return send(res, 200, JSON.stringify(listCourses()));
 
   if (p === '/api/status') {
@@ -201,6 +201,7 @@ const server = http.createServer(async (req, res) => {
       video: fileInfo(path.join(OUTPUT, `${id}_full.mp4`)),
       chapters: fs.existsSync(chaptersPath) ? fs.readFileSync(chaptersPath, 'utf8') : '',
       frames: fs.existsSync(frameDir) ? fs.readdirSync(frameDir).filter(f => f.endsWith('.png')).sort() : [],
+      lessons: fs.existsSync(path.join(OUTPUT, id)) ? fs.readdirSync(path.join(OUTPUT, id)).filter(f => f.endsWith('.mp4')).map(f => f.replace(/\.mp4$/, '')).sort() : [],
     }));
   }
 
@@ -218,6 +219,16 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, JSON.stringify({ frames: makeFrames(id, step) }));
   }
 
+  if (p === '/chapters') {
+    if (!ID_RE.test(id)) return send(res, 400, '');
+    const f = path.join(OUTPUT, `${id}_chapters.txt`);
+    return fs.existsSync(f) ? send(res, 200, fs.readFileSync(f), 'text/plain; charset=utf-8') : send(res, 404, 'not found', 'text/plain');
+  }
+  if (p === '/lesson') {
+    const l = url.searchParams.get('l') || '';
+    if (!ID_RE.test(id) || !ID_RE.test(l)) return send(res, 400, '');
+    return serveFile(req, res, path.join(OUTPUT, id, `${l}.mp4`), 'video/mp4');
+  }
   if (p === '/video') {
     if (!ID_RE.test(id)) return send(res, 400, '');
     return serveFile(req, res, path.join(OUTPUT, `${id}_full.mp4`), 'video/mp4');
@@ -232,94 +243,3 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => console.log(`動画ツール UI: http://127.0.0.1:${PORT}`));
 
-const PAGE = `<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><title>動画ツール</title>
-<style>
-:root{color-scheme:dark}
-body{margin:0;background:#0f172a;color:#e2e8f0;font:15px/1.6 'Yu Gothic','Meiryo',sans-serif;padding:20px 28px}
-h1{font-size:20px;margin:0 0 14px} h2{font-size:15px;margin:22px 0 8px;color:#7dd3fc}
-select,button,input{background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:7px 14px;font:inherit}
-button{cursor:pointer} button.primary{background:#0284c7;border-color:#0284c7} button:disabled{opacity:.4;cursor:default}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-pre{background:#020617;border:1px solid #334155;border-radius:8px;padding:12px;max-height:280px;overflow:auto;white-space:pre-wrap;margin:0}
-video{width:100%;max-width:960px;border-radius:8px;background:#000}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
-.grid figure{margin:0;cursor:pointer} .grid img{width:100%;border-radius:6px;border:1px solid #334155} .grid figcaption{font-size:12px;color:#94a3b8}
-#big{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center} #big img{max-width:96vw;max-height:96vh}
-.muted{color:#94a3b8;font-size:13px}
-</style></head><body>
-<h1>動画ツール（準備・生成・確認・公開）</h1>
-<h2>1. 音声エンジン</h2>
-<div class="row"><span id="engine" class="muted">確認中…</span><button id="estart" style="display:none">エンジンを起動</button></div>
-<h2>2. 生成</h2>
-<div class="row">
-  <select id="course"></select>
-  <button class="primary" id="real">生成（--force --concat）</button>
-  <button id="dry">dry-run（音声エンジン不要）</button>
-  <span id="state" class="muted"></span>
-</div>
-<pre id="log">（まだ実行していません）</pre>
-<h2>3. 総集編</h2>
-<video id="video" controls></video>
-<h2>チャプター</h2><pre id="chapters">（なし）</pre>
-<h2>コマ一覧</h2>
-<div class="row"><label>間隔 <input id="step" type="number" value="15" min="3" max="120" style="width:70px"> 秒</label>
-<button id="mk">コマを書き出す</button><span class="muted">字幕の切れ・余白・図の崩れを目で確認します</span></div>
-<div class="grid" id="grid" style="margin-top:12px"></div>
-<h2>4. 公開（コミット → push → PR）</h2>
-<div class="muted" id="gstate">確認中…</div>
-<div id="gfiles" style="margin:8px 0"></div>
-<div class="row" style="margin-bottom:8px"><input id="gbranch" placeholder="新しいブランチ名（main のときは必須）" style="width:320px"></div>
-<div class="row" style="margin-bottom:8px"><input id="gmsg" placeholder="コミットメッセージ" style="width:560px"><button id="gcommit">コミット</button></div>
-<div class="row" style="margin-bottom:8px"><button id="gpush">push</button><span class="muted">main への直接コミット・push、force push はできません</span></div>
-<div class="row" style="margin-bottom:8px"><input id="ptitle" placeholder="PR タイトル" style="width:420px"><input id="pbase" value="main" style="width:120px"></div>
-<textarea id="pbody" placeholder="PR 本文" rows="5" style="width:560px;background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:8px;font:inherit"></textarea>
-<div class="row" style="margin-top:8px"><button id="gpr">PR を作成</button></div>
-<pre id="gout" style="margin-top:10px;display:none"></pre>
-<div id="big"><img></div>
-<script>
-const $=id=>document.getElementById(id); let busy=false, lastMtime=0;
-const id=()=>$('course').value;
-async function j(u,o){const r=await fetch(u,o);return r.json()}
-async function init(){const c=await j('/api/courses');$('course').innerHTML=c.map(x=>'<option>'+x+'</option>').join('');
-  const q=new URLSearchParams(location.search).get('id'); if(q&&c.includes(q))$('course').value=q; refresh(true)}
-async function refresh(force){
-  const s=await j('/api/status?id='+encodeURIComponent(id()));
-  busy=s.running; $('real').disabled=$('dry').disabled=busy;
-  $('state').textContent=busy?'実行中: '+s.jobId:(s.video.exists?'総集編あり':'総集編なし');
-  if(s.log){const el=$('log'),bottom=el.scrollTop+el.clientHeight>=el.scrollHeight-20;el.textContent=s.log;if(bottom)el.scrollTop=el.scrollHeight}
-  if(s.video.exists&&(force||s.video.mtime!==lastMtime)){lastMtime=s.video.mtime;$('video').src='/video?id='+encodeURIComponent(id())+'&v='+s.video.mtime}
-  $('chapters').textContent=s.chapters||'（なし）';
-  showFrames(s.frames);
-}
-function showFrames(f){const k=$('grid').dataset.k||'';const key=id()+f.join();if(k===key)return;$('grid').dataset.k=key;
-  $('grid').innerHTML=f.map(n=>{const t=parseInt(n.slice(1));const m=Math.floor(t/60),s=t%60;
-    return '<figure data-f="'+n+'"><img loading="lazy" src="/frame?id='+encodeURIComponent(id())+'&f='+n+'&v='+Date.now()+'"><figcaption>'+m+':'+String(s).padStart(2,'0')+'</figcaption></figure>'}).join('')}
-$('grid').onclick=e=>{const f=e.target.closest('figure');if(!f)return;const t=parseInt(f.dataset.f.slice(1));
-  $('video').currentTime=t; $('big').querySelector('img').src=f.querySelector('img').src; $('big').style.display='flex'}
-$('big').onclick=()=>$('big').style.display='none';
-const post=(u,b)=>j(u,{method:'POST',headers:{'X-UI':'1','Content-Type':'application/json'},body:JSON.stringify(b||{})});
-async function run(mode){const r=await post('/api/run?id='+encodeURIComponent(id())+'&mode='+mode);if(r.error)alert(r.error);refresh()}
-async function engine(){const e=await j('/api/engine?id='+encodeURIComponent(id()));
-  $('engine').textContent=e.up?('起動中: '+e.host+' (v'+e.version.replace(/"/g,'')+')'):('停止中: '+e.host);
-  $('estart').style.display=e.canStart?'':'none'}
-$('estart').onclick=async()=>{$('estart').disabled=true;const r=await post('/api/engine/start?id='+encodeURIComponent(id()));if(r.error)alert(r.error);
-  for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,2000));await engine();if($('estart').style.display==='none')break}$('estart').disabled=false};
-let gs=null;
-async function gitRefresh(){gs=await j('/api/git');if(gs.error){$('gstate').textContent=gs.error;return}
-  const pr=(gs.pr&&gs.pr.length)?gs.pr.map(x=>'PR #'+x.number+' '+x.state+' '+x.url).join(' / '):'PR なし';
-  $('gstate').textContent='ブランチ: '+gs.branch+(gs.protected?'（保護: 直接コミット不可）':'')+' / 未 push: '+(gs.ahead<0?'未公開ブランチ':gs.ahead+'件')+' / '+pr;
-  $('gfiles').innerHTML=gs.files.length?gs.files.map((f,i)=>'<label style="display:block"><input type="checkbox" data-i="'+i+'"'+(f.code==='??'?'':' checked')+'> <span class="muted">'+f.code+'</span> '+f.path.replace(/</g,'&lt;')+'</label>').join(''):'<span class="muted">変更なし</span>'}
-const gout=t=>{$('gout').style.display='block';$('gout').textContent=t};
-async function gact(a,b,ask){if(ask&&!confirm(ask))return;const r=await post('/api/git/'+a,b);gout(r.error?'エラー: '+r.error:(r.out||'完了'));gitRefresh()}
-$('gcommit').onclick=()=>{const paths=[...document.querySelectorAll('#gfiles input:checked')].map(c=>gs.files[c.dataset.i].path);
-  gact('commit',{paths,message:$('gmsg').value,branch:$('gbranch').value},'選択した '+paths.length+' 件をコミットします。よろしいですか？')};
-$('gpush').onclick=()=>gact('push',{},'ブランチ '+gs.branch+' を push します。よろしいですか？');
-$('gpr').onclick=()=>gact('pr',{title:$('ptitle').value,base:$('pbase').value,body:$('pbody').value},'PR を作成します（外部に公開されます）。よろしいですか？');
-$('real').onclick=()=>run('real'); $('dry').onclick=()=>run('dry'); $('course').onchange=()=>{lastMtime=0;refresh(true)};
-$('mk').onclick=async()=>{$('mk').disabled=true;$('mk').textContent='書き出し中…';
-  const r=await post('/api/frames?id='+encodeURIComponent(id())+'&step='+$('step').value);if(r.error)alert(r.error);
-  $('mk').disabled=false;$('mk').textContent='コマを書き出す';refresh()};
-$('course').addEventListener('change',engine);
-setInterval(()=>refresh(false),2000); setInterval(engine,10000); init().then(()=>{engine();gitRefresh()});
-</script></body></html>`;

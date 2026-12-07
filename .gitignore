@@ -1,5 +1,6 @@
 # 生成物（Marp/VOICEVOX）
 *.html
+!video-generator/ui/index.html
 *.pdf
 *.wav
 *.mp3
