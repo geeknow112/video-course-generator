@@ -44,6 +44,8 @@ interface Options {
   dryRun: boolean;
   /** 全レッスンの生成後に、総集編とチャプターを作る。 */
   concat: boolean;
+  /** スライド HTML だけを作り直して終わる（音声・動画は作らない）。動画にする前の見た目の確認用。 */
+  slidesOnly: boolean;
   /** speedScale の上書き（CLI > 環境変数 COURSE_SPEED > YAML の voice.speedScale）。 */
   speed: number | null;
   /** スライド間の余白秒数の上書き（CLI > 環境変数 COURSE_PADDING > YAML の silenceDuration）。 */
@@ -99,6 +101,7 @@ function parseArgs(argv: string[]): Options | null {
     force: argv.includes('--force'),
     dryRun: argv.includes('--dry-run'),
     concat: argv.includes('--concat'),
+    slidesOnly: argv.includes('--slides-only'),
     speed: numberOption(argv, '--speed', 'COURSE_SPEED'),
     padding: numberOption(argv, '--padding', 'COURSE_PADDING'),
   };
@@ -137,6 +140,13 @@ async function runLesson(
   const scriptIssues = checkScriptFile(paths.script, paths.slideSource);
   if (scriptIssues.length > 0) {
     return { id: lesson.id, status: 'failed', detail: `台本の検査で不合格\n${formatIssues(scriptIssues)}` };
+  }
+
+  // スライドだけ作って終わる（見た目の確認用）。字幕は台本から入る
+  if (options.slidesOnly) {
+    console.log(`  [slides]  ${lesson.id}`);
+    buildSlideHtml(paths.slideSource, paths.slideHtml, { subtitleScript: course.subtitle?.enabled ? paths.script : undefined });
+    return { id: lesson.id, status: 'done', detail: 'slides' };
   }
 
   // 1. 音声
@@ -184,6 +194,23 @@ async function runLesson(
       verbose: true,
     });
     performed.push('video');
+
+    // 5. 自動検査。人の目で見る前に、機械で分かる不具合（はみ出し・重なり・音と絵のずれ）を止める
+    if (!isDryRun()) {
+      const issues = await qaLesson({
+        lessonId: lesson.id,
+        htmlPath: paths.slideHtml,
+        wavPath: paths.combinedWav,
+        mp4Path: paths.outputMp4,
+        timings,
+      });
+      for (const q of issues) console.log(`    [検査${q.level === 'error' ? '・不合格' : '・注意'}] ${q.where}: ${q.message}`);
+      const errors = issues.filter((q) => q.level === 'error');
+      if (errors.length > 0) {
+        return { id: lesson.id, status: 'failed', detail: `自動検査で不合格（${errors.length}件）\n${errors.map((q) => `${q.where}: ${q.message}`).join('\n')}` };
+      }
+      console.log(`    自動検査: 合格${issues.length ? `（注意 ${issues.length}件）` : ''}`);
+    }
   }
 
   if (performed.length === 0) {
@@ -192,6 +219,8 @@ async function runLesson(
   return { id: lesson.id, status: 'done', detail: performed.join(' → ') };
 }
 
+import { qaLesson } from './lib/qa';
+
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   if (!options) return;
@@ -199,6 +228,8 @@ async function main(): Promise<void> {
   if (options.dryRun) process.env.COURSE_DRY_RUN = '1';
 
   const course = loadCourse(options.courseId);
+  // コースの指定で、動く背景を止める（背景は、テーマの無地のまま）
+  if (course.background === 'none') process.env.COURSE_NO_BG = '1';
   // 速度と余白の上書き。音声は生成済みだとスキップされるため、反映には --force が要る
   if (options.speed !== null) course.voice = { ...course.voice, speedScale: options.speed };
   if (options.padding !== null) course.silenceDuration = options.padding;
@@ -228,6 +259,7 @@ async function main(): Promise<void> {
   }
 
   const willGenerateAudio =
+    !options.slidesOnly &&
     shouldRun('audio', options.from) &&
     (options.force || Array.from(audioNeeded.values()).some(Boolean));
 

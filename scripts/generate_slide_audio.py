@@ -13,6 +13,13 @@ import time
 import wave
 from pathlib import Path
 
+# Windows の既定の文字コード（cp932）では、台本の目印「▶」を表示できず、落ちる。出力は UTF-8 に固定する
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 try:
     import requests
 except ImportError:  # --dummy（ドライラン）では不要
@@ -167,6 +174,74 @@ def text_to_speech(text: str, output_path: Path) -> float:
     return voicevox_speech(text, output_path)
 
 
+SENTENCE_GAP_SEC = 0.18  # 文と文の間に入れる無音（秒）
+
+
+REVEAL_MARK = "▶"  # 台本の目印。ここで、スライドの箇条書きを1つ出す（読み上げない・字幕に出さない）
+
+
+def split_sentences(text: str) -> list:
+    """台本1ページを、読み上げの単位に分ける。改行と「。」と、目印「▶」で区切る。
+    返り値は {"text": 読み上げる文, "reveal": その頭で箇条書きを出すか} の並び。"""
+    import re
+    out = []
+    for line in text.splitlines():
+        pieces = line.split(REVEAL_MARK)
+        for pi, piece in enumerate(pieces):
+            first = True
+            for part in re.findall(r"[^。]+。?", piece):
+                part = part.strip()
+                if not part:
+                    continue
+                out.append({"text": part, "reveal": pi > 0 and first})
+                first = False
+    return out
+
+
+def speak_page(text: str, output_path: Path):
+    """1ページを、文ごとに合成してつなぐ。各文の開始時刻（ページ先頭からの秒）も返す。
+    文の開始時刻が分かると、スライドの動きを、読み上げの位置に合わせられる。"""
+    sentences = split_sentences(text)
+    if len(sentences) <= 1:
+        one = sentences[0] if sentences else {"text": text.replace(REVEAL_MARK, "").strip(), "reveal": False}
+        return text_to_speech(one["text"], output_path), [{"start": 0.0, "text": one["text"], "reveal": one["reveal"]}]
+
+    parts = []
+    for i, sent in enumerate(sentences):
+        part = output_path.with_suffix(f".s{i}.wav")
+        text_to_speech(sent["text"], part)
+        parts.append(part)
+    try:
+        with wave.open(str(parts[0]), "rb") as w0:
+            params = w0.getparams()
+        def gap_bytes(seconds):
+            return bytes(int(params.framerate * seconds) * params.sampwidth * params.nchannels)
+        starts = []
+        t = 0.0
+        with wave.open(str(output_path), "wb") as out:
+            out.setparams(params)
+            for i, part in enumerate(parts):
+                with wave.open(str(part), "rb") as w:
+                    if w.getframerate() != params.framerate or w.getnchannels() != params.nchannels:
+                        raise RuntimeError("文ごとの音声の形式がそろっていません")
+                    data = w.readframes(w.getnframes())
+                    dur = w.getnframes() / float(w.getframerate())
+                starts.append({"start": round(t, 3), "text": sentences[i]["text"], "reveal": sentences[i]["reveal"]})
+                out.writeframes(data)
+                t += dur
+                if i + 1 < len(parts):
+                    # 文の途中の目印（「、」の後ろ）で切れたときは、間をほとんど空けない
+                    pause = SENTENCE_GAP_SEC if sentences[i]["text"].endswith("。") else 0.05
+                    out.writeframes(gap_bytes(pause))
+                    t += pause
+    finally:
+        for part in parts:
+            if part.exists():
+                part.unlink()
+    with wave.open(str(output_path), "rb") as w:
+        return w.getnframes() / float(w.getframerate()), starts
+
+
 def apply_clarity(path: Path) -> None:
     """ffmpeg で音をクリアにする（低域カット・こもり帯域を抑制・子音帯域と高域を持ち上げ・音量を揃える）。"""
     import subprocess
@@ -270,28 +345,32 @@ def generate_slide_audio(script_path: Path, output_dir: Path, lecture_id: str):
         # 既に生成済みならスキップ
         if wav_path.exists() and existing_meta:
             page_meta = next((p for p in existing_meta.get("pages", []) if p["page"] == page_num), None)
-            if page_meta:
+            # 台本の文章が変わっていたら作り直す（声と画面のずれを防ぐ）。
+            # 文の開始時刻（sentences）が無い旧形式も作り直す。text が無い古い形式は従来どおり再利用
+            if page_meta and page_meta.get("text", text) == text and all("reveal" in x for x in page_meta.get("sentences", [{}])) and "sentences" in page_meta:
                 print(f"  [スキップ] ページ{page_num} (既存: {page_meta['duration']:.1f}秒)")
                 results.append({
                     "page": page_num,
                     "wav": str(wav_path),
                     "duration": page_meta["duration"],
-                    "text": text
+                    "text": text,
+                    "sentences": page_meta["sentences"]
                 })
                 continue
         
-        preview = text[:40].replace('\n', ' ')
+        preview = text[:40].replace('\n', ' ').replace(REVEAL_MARK, '')
         print(f"  [生成中] ページ{page_num}: {preview}...")
         
         try:
-            duration = text_to_speech(text, wav_path)
-            
+            duration, sentence_list = speak_page(text, wav_path)
+
             print(f"           完了 ({duration:.1f}秒)")
             results.append({
                 "page": page_num,
                 "wav": str(wav_path),
                 "duration": duration,
-                "text": text
+                "text": text,
+                "sentences": sentence_list
             })
             
             # API制限対策
