@@ -7,10 +7,15 @@
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import { spawn, spawnSync, ChildProcess } from 'child_process';
+import { spawn, spawnSync, execFileSync, ChildProcess } from 'child_process';
+import { parse as parseYaml } from 'yaml';
 
 const PORT = Number(process.env.UI_PORT || 3939);
 const ROOT = __dirname;
+const REPO = path.resolve(ROOT, '..');
+const ENGINE_EXE = process.env.AIVIS_ENGINE ||
+  path.join(process.env.LOCALAPPDATA || '', 'Programs', 'AivisSpeech', 'AivisSpeech-Engine', 'run.exe');
+const PROTECTED = new Set(['main', 'master']);
 const COURSES = path.resolve(ROOT, '..', 'courses');
 const OUTPUT = path.join(ROOT, 'output');
 const FRAMES = path.join(OUTPUT, '_frames');
@@ -79,10 +84,110 @@ function serveFile(req: http.IncomingMessage, res: http.ServerResponse, p: strin
   }
 }
 
-const server = http.createServer((req, res) => {
+// ---- 音声エンジン ----
+function courseHost(id: string): string {
+  const y = parseYaml(fs.readFileSync(path.join(COURSES, `${id}.yaml`), 'utf-8')) as { host?: string };
+  return y.host || 'http://localhost:50021';
+}
+
+async function engineStatus(id: string) {
+  const host = courseHost(id);
+  try {
+    const r = await fetch(`${host}/version`, { signal: AbortSignal.timeout(2000) });
+    return { host, up: r.ok, version: r.ok ? await r.text() : '', canStart: false };
+  } catch {
+    const local = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(host);
+    return { host, up: false, version: '', canStart: local && fs.existsSync(ENGINE_EXE) };
+  }
+}
+
+// ---- Git / PR（force push・main への直接コミットは拒否）----
+const git = (args: string[]) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8', stdio: 'pipe' });
+const gh = (args: string[]) => execFileSync('gh', args, { cwd: REPO, encoding: 'utf8', stdio: 'pipe' });
+
+function gitState() {
+  const branch = git(['branch', '--show-current']).trim();
+  const files = git(['status', '--porcelain', '-uall']).split('\n').filter(Boolean)
+    .map(l => ({ code: l.slice(0, 2), path: l.slice(3).replace(/^"|"$/g, '') }));
+  let pr: unknown = null;
+  try { pr = JSON.parse(gh(['pr', 'list', '--head', branch, '--state', 'all', '--json', 'number,url,state,baseRefName'])); } catch { /* gh 未ログインなど */ }
+  let ahead = 0;
+  try { ahead = Number(git(['rev-list', '--count', '@{u}..HEAD']).trim()); } catch { ahead = -1; } // -1: 未 push
+  return { branch, files, pr, ahead, protected: PROTECTED.has(branch) };
+}
+
+function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    let d = '';
+    req.on('data', c => { d += c; if (d.length > 1e6) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(d || '{}')); } catch { resolve({}); } });
+  });
+}
+
+const BRANCH_RE = /^[\w][\w./-]{0,80}$/;
+
+async function gitAction(action: string, body: Record<string, unknown>): Promise<unknown> {
+  const st = gitState();
+  if (action === 'commit') {
+    const paths = Array.isArray(body.paths) ? (body.paths as string[]) : [];
+    const message = String(body.message || '').trim();
+    const branch = String(body.branch || '').trim();
+    const known = new Set(st.files.map(f => f.path));
+    if (!message) throw new Error('コミットメッセージが空です');
+    if (paths.length === 0 || !paths.every(p => known.has(p))) throw new Error('対象ファイルが不正です');
+    let target = st.branch;
+    if (branch && branch !== st.branch) {
+      if (!BRANCH_RE.test(branch) || PROTECTED.has(branch)) throw new Error('ブランチ名が不正です');
+      git(['switch', '-c', branch]);
+      target = branch;
+    }
+    if (PROTECTED.has(target)) throw new Error('main には直接コミットしません。新しいブランチ名を入れてください');
+    git(['add', '--', ...paths]);
+    return { out: git(['commit', '-m', message]) };
+  }
+  if (action === 'push') {
+    if (st.protected) throw new Error('main は push しません');
+    return { out: git(['push', '-u', 'origin', st.branch]) };
+  }
+  if (action === 'pr') {
+    if (st.protected) throw new Error('main からは PR を作りません');
+    const title = String(body.title || '').trim();
+    const base = String(body.base || 'main');
+    if (!title || !BRANCH_RE.test(base)) throw new Error('タイトルかベースが不正です');
+    return { out: gh(['pr', 'create', '--base', base, '--head', st.branch, '--title', title, '--body', String(body.body || '')]) };
+  }
+  throw new Error('不明な操作です');
+}
+
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
   const p = url.pathname;
   const id = url.searchParams.get('id') || '';
+
+  // DNS リバインディング対策: Host は自分自身だけ。更新系は独自ヘッダ必須（他サイトからの送信は、事前確認で止まる）
+  if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '')) return send(res, 403, 'forbidden', 'text/plain');
+  if (req.method === 'POST' && req.headers['x-ui'] !== '1') return send(res, 403, 'forbidden', 'text/plain');
+
+  if (p === '/api/engine') {
+    if (!ID_RE.test(id) || !listCourses().includes(id)) return send(res, 400, '{}');
+    return send(res, 200, JSON.stringify(await engineStatus(id)));
+  }
+  if (p === '/api/engine/start' && req.method === 'POST') {
+    const s = await engineStatus(id);
+    if (!s.canStart) return send(res, 400, JSON.stringify({ error: '起動できません（すでに起動中、または手動起動が必要です）' }));
+    spawn(ENGINE_EXE, [], { detached: true, stdio: 'ignore' }).unref();
+    return send(res, 200, '{"ok":true}');
+  }
+  if (p === '/api/git') {
+    try { return send(res, 200, JSON.stringify(gitState())); } catch (e) { return send(res, 500, JSON.stringify({ error: String(e) })); }
+  }
+  if (p.startsWith('/api/git/') && req.method === 'POST') {
+    try { return send(res, 200, JSON.stringify(await gitAction(p.slice('/api/git/'.length), await readBody(req)))); }
+    catch (e) {
+      const err = e as { stderr?: string; message?: string };
+      return send(res, 400, JSON.stringify({ error: (err.stderr || err.message || String(e)).toString() }));
+    }
+  }
 
   if (p === '/') return send(res, 200, PAGE, 'text/html; charset=utf-8');
   if (p === '/api/courses') return send(res, 200, JSON.stringify(listCourses()));
@@ -143,21 +248,34 @@ video{width:100%;max-width:960px;border-radius:8px;background:#000}
 #big{position:fixed;inset:0;background:#000d;display:none;align-items:center;justify-content:center} #big img{max-width:96vw;max-height:96vh}
 .muted{color:#94a3b8;font-size:13px}
 </style></head><body>
-<h1>動画ツール（生成・確認）</h1>
+<h1>動画ツール（準備・生成・確認・公開）</h1>
+<h2>1. 音声エンジン</h2>
+<div class="row"><span id="engine" class="muted">確認中…</span><button id="estart" style="display:none">エンジンを起動</button></div>
+<h2>2. 生成</h2>
 <div class="row">
   <select id="course"></select>
   <button class="primary" id="real">生成（--force --concat）</button>
   <button id="dry">dry-run（音声エンジン不要）</button>
   <span id="state" class="muted"></span>
 </div>
-<h2>ログ</h2><pre id="log">（まだ実行していません）</pre>
-<h2>総集編</h2>
+<pre id="log">（まだ実行していません）</pre>
+<h2>3. 総集編</h2>
 <video id="video" controls></video>
 <h2>チャプター</h2><pre id="chapters">（なし）</pre>
 <h2>コマ一覧</h2>
 <div class="row"><label>間隔 <input id="step" type="number" value="15" min="3" max="120" style="width:70px"> 秒</label>
 <button id="mk">コマを書き出す</button><span class="muted">字幕の切れ・余白・図の崩れを目で確認します</span></div>
 <div class="grid" id="grid" style="margin-top:12px"></div>
+<h2>4. 公開（コミット → push → PR）</h2>
+<div class="muted" id="gstate">確認中…</div>
+<div id="gfiles" style="margin:8px 0"></div>
+<div class="row" style="margin-bottom:8px"><input id="gbranch" placeholder="新しいブランチ名（main のときは必須）" style="width:320px"></div>
+<div class="row" style="margin-bottom:8px"><input id="gmsg" placeholder="コミットメッセージ" style="width:560px"><button id="gcommit">コミット</button></div>
+<div class="row" style="margin-bottom:8px"><button id="gpush">push</button><span class="muted">main への直接コミット・push、force push はできません</span></div>
+<div class="row" style="margin-bottom:8px"><input id="ptitle" placeholder="PR タイトル" style="width:420px"><input id="pbase" value="main" style="width:120px"></div>
+<textarea id="pbody" placeholder="PR 本文" rows="5" style="width:560px;background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:8px;font:inherit"></textarea>
+<div class="row" style="margin-top:8px"><button id="gpr">PR を作成</button></div>
+<pre id="gout" style="margin-top:10px;display:none"></pre>
 <div id="big"><img></div>
 <script>
 const $=id=>document.getElementById(id); let busy=false, lastMtime=0;
@@ -180,10 +298,28 @@ function showFrames(f){const k=$('grid').dataset.k||'';const key=id()+f.join();i
 $('grid').onclick=e=>{const f=e.target.closest('figure');if(!f)return;const t=parseInt(f.dataset.f.slice(1));
   $('video').currentTime=t; $('big').querySelector('img').src=f.querySelector('img').src; $('big').style.display='flex'}
 $('big').onclick=()=>$('big').style.display='none';
-async function run(mode){const r=await j('/api/run?id='+encodeURIComponent(id())+'&mode='+mode,{method:'POST'});if(r.error)alert(r.error);refresh()}
+const post=(u,b)=>j(u,{method:'POST',headers:{'X-UI':'1','Content-Type':'application/json'},body:JSON.stringify(b||{})});
+async function run(mode){const r=await post('/api/run?id='+encodeURIComponent(id())+'&mode='+mode);if(r.error)alert(r.error);refresh()}
+async function engine(){const e=await j('/api/engine?id='+encodeURIComponent(id()));
+  $('engine').textContent=e.up?('起動中: '+e.host+' (v'+e.version.replace(/"/g,'')+')'):('停止中: '+e.host);
+  $('estart').style.display=e.canStart?'':'none'}
+$('estart').onclick=async()=>{$('estart').disabled=true;const r=await post('/api/engine/start?id='+encodeURIComponent(id()));if(r.error)alert(r.error);
+  for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,2000));await engine();if($('estart').style.display==='none')break}$('estart').disabled=false};
+let gs=null;
+async function gitRefresh(){gs=await j('/api/git');if(gs.error){$('gstate').textContent=gs.error;return}
+  const pr=(gs.pr&&gs.pr.length)?gs.pr.map(x=>'PR #'+x.number+' '+x.state+' '+x.url).join(' / '):'PR なし';
+  $('gstate').textContent='ブランチ: '+gs.branch+(gs.protected?'（保護: 直接コミット不可）':'')+' / 未 push: '+(gs.ahead<0?'未公開ブランチ':gs.ahead+'件')+' / '+pr;
+  $('gfiles').innerHTML=gs.files.length?gs.files.map((f,i)=>'<label style="display:block"><input type="checkbox" data-i="'+i+'"'+(f.code==='??'?'':' checked')+'> <span class="muted">'+f.code+'</span> '+f.path.replace(/</g,'&lt;')+'</label>').join(''):'<span class="muted">変更なし</span>'}
+const gout=t=>{$('gout').style.display='block';$('gout').textContent=t};
+async function gact(a,b,ask){if(ask&&!confirm(ask))return;const r=await post('/api/git/'+a,b);gout(r.error?'エラー: '+r.error:(r.out||'完了'));gitRefresh()}
+$('gcommit').onclick=()=>{const paths=[...document.querySelectorAll('#gfiles input:checked')].map(c=>gs.files[c.dataset.i].path);
+  gact('commit',{paths,message:$('gmsg').value,branch:$('gbranch').value},'選択した '+paths.length+' 件をコミットします。よろしいですか？')};
+$('gpush').onclick=()=>gact('push',{},'ブランチ '+gs.branch+' を push します。よろしいですか？');
+$('gpr').onclick=()=>gact('pr',{title:$('ptitle').value,base:$('pbase').value,body:$('pbody').value},'PR を作成します（外部に公開されます）。よろしいですか？');
 $('real').onclick=()=>run('real'); $('dry').onclick=()=>run('dry'); $('course').onchange=()=>{lastMtime=0;refresh(true)};
 $('mk').onclick=async()=>{$('mk').disabled=true;$('mk').textContent='書き出し中…';
-  const r=await j('/api/frames?id='+encodeURIComponent(id())+'&step='+$('step').value,{method:'POST'});if(r.error)alert(r.error);
+  const r=await post('/api/frames?id='+encodeURIComponent(id())+'&step='+$('step').value);if(r.error)alert(r.error);
   $('mk').disabled=false;$('mk').textContent='コマを書き出す';refresh()};
-setInterval(()=>refresh(false),2000); init();
+$('course').addEventListener('change',engine);
+setInterval(()=>refresh(false),2000); setInterval(engine,10000); init().then(()=>{engine();gitRefresh()});
 </script></body></html>`;

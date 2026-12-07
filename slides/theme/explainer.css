@@ -41,8 +41,9 @@ section::before {
 }
 
 /* 立ち絵（右下固定）。画像が無ければ何も描かれないだけ */
-section::after {
+section:not([data-marpit-pagination])::after {
   content: '';
+  display: block;
   position: absolute;
   right: 30px;
   bottom: 0;
@@ -160,6 +161,6 @@ footer:empty { display: none; }
 section.wide { padding-left: 100px; padding-right: 100px; }
 section.wide table { display: table; width: 100%; font-size: 40px; }
 section.wide::before { width: 1800px; }
-section.wide::after { display: none; }
+section.wide:not([data-marpit-pagination])::after { display: none; }
 section.wide:not(.title) h1 { width: 1800px; }
 section.wide footer { width: 1800px; }
