@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { spawn, spawnSync, execFileSync, ChildProcess } from 'child_process';
 import { parse as parseYaml } from 'yaml';
+import { assertPublishable, buildArticles, createQiitaPr, slidePdfs, videoPack, writeReadme } from './lib/publish';
 
 const PORT = Number(process.env.UI_PORT || 3939);
 const ROOT = __dirname;
@@ -41,9 +42,10 @@ function duration(mp4: string): number {
   return parseFloat(r.stdout) || 0;
 }
 
-function startJob(id: string, mode: 'real' | 'dry') {
+function startJob(id: string, mode: 'real' | 'dry' | 'slides') {
   const args = ['run', 'course', '--', id];
   if (mode === 'real') args.push('--force', '--concat');
+  else if (mode === 'slides') args.push('--slides-only');
   else args.push('--dry-run');
   const proc = spawn('npm.cmd', args, { cwd: ROOT, shell: true });
   job = { proc, log: `> npm ${args.join(' ')}\n`, running: true, id };
@@ -66,6 +68,38 @@ function makeFrames(id: string, step: number): string[] {
     if (fs.existsSync(path.join(dir, name))) names.push(name);
   }
   return names;
+}
+
+/** slides/<id>/*.html を、スライド1枚ずつの画像にする（output/_slides/<id>/）。 */
+async function makeSlideShots(id: string): Promise<{ lesson: string; files: string[] }[]> {
+  const { chromium } = await import('@playwright/test');
+  const course = parseYaml(fs.readFileSync(path.join(COURSES, `${id}.yaml`), 'utf-8')) as { lessons: { id: string; slide: string }[] };
+  const outDir = path.join(OUTPUT, '_slides', id);
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  const browser = await chromium.launch();
+  const result: { lesson: string; files: string[] }[] = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    for (const lesson of course.lessons) {
+      const html = path.resolve(REPO, lesson.slide.replace(/\.md$/i, '.html'));
+      if (!fs.existsSync(html)) continue;
+      await page.goto('file:///' + html.split(path.sep).join('/'));
+      await page.waitForTimeout(800);
+      await page.addStyleTag({ content: '.bespoke-marp-osc,.bespoke-progress-parent{display:none!important}' });
+      const n = await page.evaluate(() => document.querySelectorAll('svg.bespoke-marp-slide').length);
+      const files: string[] = [];
+      for (let i = 0; i < n; i++) {
+        const name = `${lesson.id}_${String(i + 1).padStart(2, '0')}.png`;
+        await page.screenshot({ path: path.join(outDir, name) });
+        files.push(name);
+        await page.keyboard.press('ArrowRight');
+        await page.waitForTimeout(300);
+      }
+      result.push({ lesson: lesson.id, files });
+    }
+  } finally { await browser.close(); }
+  return result;
 }
 
 function serveFile(req: http.IncomingMessage, res: http.ServerResponse, p: string, type: string) {
@@ -191,6 +225,12 @@ const server = http.createServer(async (req, res) => {
 
   if (p === '/') return send(res, 200, fs.readFileSync(path.join(ROOT, 'ui', 'index.html')), 'text/html; charset=utf-8');
   if (p === '/api/courses') return send(res, 200, JSON.stringify(listCourses()));
+  if (p === '/api/latest') {
+    // 出力フォルダの更新が最も新しいコース（既定で選ぶ）
+    const m = (c: string) => Math.max(fileInfo(path.join(OUTPUT, c)).mtime, fileInfo(path.join(OUTPUT, `${c}_full.mp4`)).mtime);
+    const latest = listCourses().sort((a, b) => m(b) - m(a))[0] || '';
+    return send(res, 200, JSON.stringify({ latest }));
+  }
 
   if (p === '/api/status') {
     if (id && !ID_RE.test(id)) return send(res, 400, '{}');
@@ -201,6 +241,7 @@ const server = http.createServer(async (req, res) => {
       video: fileInfo(path.join(OUTPUT, `${id}_full.mp4`)),
       chapters: fs.existsSync(chaptersPath) ? fs.readFileSync(chaptersPath, 'utf8') : '',
       frames: fs.existsSync(frameDir) ? fs.readdirSync(frameDir).filter(f => f.endsWith('.png')).sort() : [],
+      shots: fs.existsSync(path.join(OUTPUT, '_slides', id)) ? fs.readdirSync(path.join(OUTPUT, '_slides', id)).filter(f => f.endsWith('.png')).sort() : [],
       lessons: fs.existsSync(path.join(OUTPUT, id)) ? fs.readdirSync(path.join(OUTPUT, id)).filter(f => f.endsWith('.mp4')).map(f => f.replace(/\.mp4$/, '')).sort() : [],
     }));
   }
@@ -208,8 +249,52 @@ const server = http.createServer(async (req, res) => {
   if (p === '/api/run' && req.method === 'POST') {
     if (!ID_RE.test(id) || !listCourses().includes(id)) return send(res, 400, '{"error":"bad id"}');
     if (job?.running) return send(res, 409, '{"error":"実行中です"}');
-    startJob(id, url.searchParams.get('mode') === 'dry' ? 'dry' : 'real');
+    const m = url.searchParams.get('mode');
+    startJob(id, m === 'dry' ? 'dry' : m === 'slides' ? 'slides' : 'real');
     return send(res, 200, '{"ok":true}');
+  }
+
+  // ---- 配信（Qiita・GitHub・動画の一式）。push・PR は、許可リストのリポジトリだけ ----
+  if (p.startsWith('/api/publish/') && req.method === 'POST') {
+    if (!ID_RE.test(id) || !listCourses().includes(id)) return send(res, 400, '{"error":"bad id"}');
+    const fail = (e: unknown) => {
+      const err = e as { stderr?: string; message?: string };
+      return send(res, 400, JSON.stringify({ error: (err.stderr || err.message || String(e)).toString() }));
+    };
+    try {
+      assertPublishable(id);
+      if (p === '/api/publish/articles') {
+        // 画像が無ければ、スライドを画像にしてから作る
+        if (!fs.existsSync(path.join(OUTPUT, '_slides', id))) await makeSlideShots(id);
+        const arts = buildArticles(id).map((a) => ({
+          slug: a.slug, title: a.title, tags: a.tags, qa: a.qa, chars: a.markdown.replace(/\s/g, '').length,
+          images: a.images.map((i) => i.name), markdown: a.markdown,
+        }));
+        return send(res, 200, JSON.stringify({ articles: arts }));
+      }
+      if (p === '/api/publish/qiita-pr') {
+        const body = await readBody(req);
+        return send(res, 200, JSON.stringify(createQiitaPr(id, String(body.slug || ''))));
+      }
+      if (p === '/api/publish/readme') {
+        if (!fs.existsSync(path.join(OUTPUT, '_slides', id))) await makeSlideShots(id);
+        return send(res, 200, JSON.stringify(writeReadme(id)));
+      }
+      if (p === '/api/publish/slidepdf') return send(res, 200, JSON.stringify({ decks: slidePdfs(id) }));
+      if (p === '/api/publish/videopack') return send(res, 200, JSON.stringify(videoPack(id)));
+    } catch (e) { return fail(e); }
+  }
+
+  // 動画にする前の確認用: スライド HTML を1枚ずつ画像にする
+  if (p === '/api/slideshots' && req.method === 'POST') {
+    if (!ID_RE.test(id) || !listCourses().includes(id)) return send(res, 400, '{"error":"bad id"}');
+    try { return send(res, 200, JSON.stringify({ shots: await makeSlideShots(id) })); }
+    catch (e) { return send(res, 500, JSON.stringify({ error: String(e) })); }
+  }
+  if (p === '/slideshot') {
+    const f = url.searchParams.get('f') || '';
+    if (!ID_RE.test(id) || !/^[\w.-]+\.png$/.test(f)) return send(res, 400, '');
+    return serveFile(req, res, path.join(OUTPUT, '_slides', id, f), 'image/png');
   }
 
   if (p === '/api/frames' && req.method === 'POST') {
@@ -219,6 +304,11 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, JSON.stringify({ frames: makeFrames(id, step) }));
   }
 
+  if (p === '/pdf') {
+    const f = url.searchParams.get('f') || '';
+    if (!ID_RE.test(id) || !/^[\w.-]+\.pdf$/.test(f)) return send(res, 400, '');
+    return serveFile(req, res, path.join(OUTPUT, '_publish', id, f), 'application/pdf');
+  }
   if (p === '/chapters') {
     if (!ID_RE.test(id)) return send(res, 400, '');
     const f = path.join(OUTPUT, `${id}_chapters.txt`);

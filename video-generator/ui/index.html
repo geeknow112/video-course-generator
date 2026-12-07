@@ -47,10 +47,12 @@ video{width:100%;max-width:960px;border-radius:10px;background:#000;display:bloc
   <label for="course">コース</label>
   <select id="course"></select>
   <a class="item" href="#engine"><span class="n">1</span>音声エンジン</a>
+  <a class="item" href="#slides"><span class="n">◎</span>スライド確認</a>
   <a class="item" href="#generate"><span class="n">2</span>生成</a>
   <a class="item" href="#preview"><span class="n">3</span>確認</a>
   <a class="item" href="#links"><span class="n">★</span>成果物</a>
   <a class="item" href="#publish"><span class="n">4</span>公開</a>
+  <a class="item" href="#deliver"><span class="n">5</span>配信</a>
   <div class="foot"><div><span class="dot" id="dEngine"></span><span id="sEngine">エンジン確認中</span></div>
   <div><span class="dot" id="dVideo"></span><span id="sVideo">総集編 確認中</span></div></div>
 </nav>
@@ -58,6 +60,12 @@ video{width:100%;max-width:960px;border-radius:10px;background:#000;display:bloc
 <section class="page" id="p-engine">
   <h2>1. 音声エンジン</h2><p class="lead">生成の前に、音声エンジン（AivisSpeech）が起動している必要があります。</p>
   <div class="card row"><span id="engine" class="mute">確認中…</span><button id="estart" style="display:none">エンジンを起動</button></div>
+</section>
+
+<section class="page" id="p-slides">
+  <h2>スライド確認</h2><p class="lead">動画にする前に、スライドの見た目（字幕つき）を1枚ずつ確認します。音声エンジンは要りません。</p>
+  <div class="card row"><button class="primary" id="mkslides">スライドを作って画像で見る</button><span id="slidestate" class="mute"></span></div>
+  <div id="shotbox"></div>
 </section>
 
 <section class="page" id="p-generate">
@@ -84,11 +92,28 @@ video{width:100%;max-width:960px;border-radius:10px;background:#000;display:bloc
   <div class="card"><div class="links" id="linkbox"><span class="mute">（まだありません。生成してください）</span></div></div>
 </section>
 
+<section class="page" id="p-deliver">
+  <h2>5. 配信（Qiita・GitHub・動画）</h2>
+  <p class="lead">コースの成果物を、公開用に整えます。Qiita は、記事の下書きの PR まで作ります（マージと公開は、あなたが GitHub で承認）。push と PR は、許可したリポジトリ（qiita-devex12）だけです。</p>
+  <div class="card stack"><div><b>Qiita</b>　<span class="mute">章ごとに1記事。画像・比較表・確認クイズ・タグ・禁止語・ライセンス表記を、自動で検査します。</span></div>
+    <div class="row"><button class="primary" id="dArt">記事を作る</button><span id="dArtState" class="mute"></span></div>
+    <div id="dArts"></div></div>
+  <div class="card stack"><div><b>GitHub（教材）</b>　<span class="mute">README と画像を、docs/courses/ に作ります。作ったあとは「4. 公開」でコミットしてください。</span></div>
+    <div class="row"><button id="dReadme">README を作る</button><span id="dReadmeState" class="mute"></span></div></div>
+  <div class="card stack"><div><b>スライド（Speaker Deck）</b>　<span class="mute">章ごとの PDF を作ります。Speaker Deck には投稿用の公式 API が無いため、アップロードは、画面で PDF を選んで行います。</span></div>
+    <div class="row"><button id="dDeck">PDF を作る</button><a href="https://speakerdeck.com/new" target="_blank" rel="noopener">アップロード画面を開く</a><span id="dDeckState" class="mute"></span></div>
+    <div id="dDecks"></div></div>
+  <div class="card stack"><div><b>動画の一式</b>　<span class="mute">概要欄の文面（チャプター・クレジット入り）を作ります。自動アップロードは、行いません。</span></div>
+    <div class="row"><button id="dPack">一式を作る</button><button id="dCopy" style="display:none">文面をコピー</button><span id="dPackState" class="mute"></span></div>
+    <pre id="dPackText" style="display:none"></pre></div>
+</section>
+
 <section class="page" id="p-publish">
   <h2>4. 公開</h2><p class="lead">コミット → push → PR。押すたびに確認が出ます。main への直接コミット・push、force push はできません。</p>
   <div class="card"><div class="mute" id="gstate">確認中…</div></div>
   <div class="card stack"><div class="mute">コミットするファイル（新規ファイルは初期状態で未選択）</div>
     <div class="files" id="gfiles"></div>
+    <div id="gwarn" style="display:none;padding:10px 14px;border:1px solid #b45309;background:#2a1a05;color:#fbbf24;border-radius:8px"></div>
     <input id="gbranch" placeholder="新しいブランチ名（main のときは必須）">
     <div class="row"><input id="gmsg" placeholder="コミットメッセージ" style="flex:1;min-width:320px"><button id="gcommit">コミット</button><button id="gpush">push</button></div>
   </div>
@@ -110,13 +135,13 @@ const post=(u,b)=>j(u,{method:'POST',headers:{'X-UI':'1','Content-Type':'applica
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 /* 画面切り替え（URL の # で保持） */
-function route(){const h=(location.hash||'#generate').slice(1);const pages=['engine','generate','preview','links','publish'];const cur=pages.includes(h)?h:'generate';
+function route(){const h=(location.hash||'#generate').slice(1);const pages=['engine','slides','generate','preview','links','publish','deliver'];const cur=pages.includes(h)?h:'generate';
   pages.forEach(p=>{$('p-'+p).classList.toggle('on',p===cur)});
   document.querySelectorAll('nav a.item').forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+cur))}
 addEventListener('hashchange',route);
 
 async function init(){const c=await j('/api/courses');$('course').innerHTML=c.map(x=>'<option>'+esc(x)+'</option>').join('');
-  const w=new URLSearchParams(location.search).get('id');if(w&&c.includes(w))$('course').value=w;route();refresh(true);engine();gitRefresh()}
+  const w=new URLSearchParams(location.search).get('id')||(await j('/api/latest')).latest;if(w&&c.includes(w))$('course').value=w;route();refresh(true);engine();gitRefresh()}
 
 async function refresh(force){
   const s=await j('/api/status?id='+q());
@@ -126,7 +151,7 @@ async function refresh(force){
   if(s.video.exists&&(force||s.video.mtime!==lastMtime)){lastMtime=s.video.mtime;$('video').src='/video?id='+q()+'&v='+s.video.mtime}
   $('chapters').textContent=s.chapters||'（なし）';
   $('dVideo').className='dot '+(s.video.exists?'ok':'');$('sVideo').textContent=s.video.exists?'総集編あり':'総集編なし';
-  showFrames(s.frames);
+  showFrames(s.frames);showShots(s.shots||[]);
   const a=(h,t,sub)=>'<a href="'+h+'" target="_blank" rel="noopener">'+esc(t)+(sub?'<small>'+esc(sub)+'</small>':'')+'</a>',L=[];
   if(s.video.exists){L.push(a('/video?id='+q(),'総集編（mp4）','全レッスンを連結'));if(s.chapters)L.push(a('/chapters?id='+q(),'チャプター（txt）','概要欄に貼る用'))}
   s.lessons.forEach(l=>L.push(a('/lesson?id='+q()+'&l='+encodeURIComponent(l),'レッスン '+l,'個別の mp4')));
@@ -146,6 +171,17 @@ $('grid').onclick=e=>{const f=e.target.closest('figure');if(!f)return;$('video')
   $('big').querySelector('img').src=f.querySelector('img').src;$('big').style.display='flex'};
 $('big').onclick=()=>$('big').style.display='none';
 
+/* スライド確認: slides-only のジョブ → 画像化 → 一覧 */
+function showShots(files){const k=id()+files.join();if($('shotbox').dataset.k===k)return;$('shotbox').dataset.k=k;
+  const by={};files.forEach(f=>{const l=f.replace(/_\d+\.png$/,'');(by[l]=by[l]||[]).push(f)});
+  $('shotbox').innerHTML=Object.keys(by).map(l=>'<div class="card"><div class="mute" style="margin-bottom:8px">レッスン '+esc(l)+'</div><div class="grid">'+by[l].map(f=>'<figure data-s="1"><img loading="lazy" src="/slideshot?id='+q()+'&f='+encodeURIComponent(f)+'&v='+Date.now()+'"><figcaption>'+esc(f.replace('.png',''))+'</figcaption></figure>').join('')+'</div></div>').join('')}
+$('shotbox').onclick=e=>{const f=e.target.closest('figure');if(!f)return;$('big').querySelector('img').src=f.querySelector('img').src;$('big').style.display='flex'};
+$('mkslides').onclick=async()=>{$('mkslides').disabled=true;$('slidestate').textContent='スライドを作っています…';
+  const r=await post('/api/run?id='+q()+'&mode=slides');if(r.error){alert(r.error);$('mkslides').disabled=false;return}
+  while(true){await new Promise(r=>setTimeout(r,1500));const s=await j('/api/status?id='+q());if(!s.running){if(!/結果[\s\S]*失敗 0/.test(s.log)){$('slidestate').textContent='失敗しました。「生成」画面のログを見てください';$('mkslides').disabled=false;return}break}}
+  $('slidestate').textContent='画像にしています…';
+  const x=await post('/api/slideshots?id='+q());if(x.error)alert(x.error);
+  $('slidestate').textContent='完了。クリックで拡大します';$('mkslides').disabled=false;refresh(true)};
 async function run(mode){const r=await post('/api/run?id='+q()+'&mode='+mode);if(r.error)alert(r.error);refresh()}
 $('real').onclick=()=>run('real');$('dry').onclick=()=>run('dry');
 $('mk').onclick=async()=>{$('mk').disabled=true;$('mk').textContent='書き出し中…';const r=await post('/api/frames?id='+q()+'&step='+$('step').value);if(r.error)alert(r.error);$('mk').disabled=false;$('mk').textContent='コマを書き出す';refresh()};
@@ -154,13 +190,58 @@ $('course').onchange=()=>{lastMtime=0;refresh(true);engine()};
 async function gitRefresh(){gs=await j('/api/git');if(gs.error){$('gstate').textContent=gs.error;return}
   const pr=(gs.pr&&gs.pr.length)?gs.pr.map(x=>'<a href="'+esc(x.url)+'" target="_blank" rel="noopener">PR #'+x.number+'（'+x.state+'）</a>').join(' / '):'PR なし';
   $('gstate').innerHTML='ブランチ: <b>'+esc(gs.branch)+'</b>'+(gs.protected?'（保護: 直接コミット不可）':'')+' ｜ 未 push: '+(gs.ahead<0?'未公開ブランチ':gs.ahead+'件')+' ｜ '+pr;
-  $('gfiles').innerHTML=gs.files.length?gs.files.map((f,i)=>'<label><input type="checkbox" style="width:auto" data-i="'+i+'"'+(f.code==='??'?'':' checked')+'> <span class="c">'+esc(f.code)+'</span>'+esc(f.path)+'</label>').join(''):'<span class="mute">変更なし</span>'}
+  $('gfiles').innerHTML=gs.files.length?gs.files.map((f,i)=>'<label><input type="checkbox" style="width:auto" data-i="'+i+'"'+(f.code==='??'?'':' checked')+'> <span class="c">'+esc(f.code)+'</span>'+esc(f.path)+'</label>').join(''):'<span class="mute">変更なし</span>';warnSkipped()}
+/* 未選択の新規ファイルがあるときの警告（入れ忘れ防止） */
+const skippedNew=()=>[...document.querySelectorAll('#gfiles input:not(:checked)')].map(c=>gs.files[c.dataset.i]).filter(f=>f.code==='??');
+function warnSkipped(){const s=gs?skippedNew():[];const w=$('gwarn');
+  if(!s.length){w.style.display='none';return}
+  w.style.display='block';w.textContent='未選択の新規ファイルが '+s.length+' 件あります（コミットに入りません）: '+s.map(f=>f.path).join(', ')+'。必要ならチェックを入れてください。'}
+$('gfiles').addEventListener('change',warnSkipped);
 const gout=t=>{$('gout').style.display='block';$('gout').textContent=t};
 async function gact(a,b,ask){if(ask&&!confirm(ask))return;const r=await post('/api/git/'+a,b);gout(r.error?'エラー: '+r.error:(r.out||'完了'));gitRefresh()}
 $('gcommit').onclick=()=>{const paths=[...document.querySelectorAll('#gfiles input:checked')].map(c=>gs.files[c.dataset.i].path);
-  gact('commit',{paths,message:$('gmsg').value,branch:$('gbranch').value},'選択した '+paths.length+' 件をコミットします。よろしいですか？')};
+  const sk=skippedNew();
+  gact('commit',{paths,message:$('gmsg').value,branch:$('gbranch').value},'選択した '+paths.length+' 件をコミットします。'+(sk.length?'\n\n※ 未選択の新規ファイルが '+sk.length+' 件あります（'+sk.map(f=>f.path).join(', ')+'）。入れ忘れではありませんか？\n\n':'')+'よろしいですか？')};
 $('gpush').onclick=()=>gact('push',{},'ブランチ '+gs.branch+' を push します。よろしいですか？');
 $('gpr').onclick=()=>gact('pr',{title:$('ptitle').value,base:$('pbase').value,body:$('pbody').value},'PR を作成します（外部に公開されます）。よろしいですか？');
+
+
+/* 配信 */
+let arts=[];
+function renderArts(){
+  $('dArts').innerHTML=arts.map((a,i)=>{
+    const errs=a.qa.filter(x=>x.level==='error'),warns=a.qa.filter(x=>x.level==='warn');
+    const st=errs.length?'<span style="color:var(--ng)">不合格 '+errs.length+'件</span>':'<span style="color:var(--ok)">合格</span>'+(warns.length?' <span class="mute">（注意 '+warns.length+'件）</span>':'');
+    return '<div class="card" style="margin:10px 0 0"><div class="row" style="justify-content:space-between"><b>'+esc(a.title)+'</b><span>'+st+'</span></div>'
+      +'<div class="mute">'+esc(a.slug)+' ／ '+a.chars+'文字 ／ 画像 '+a.images.length+'枚 ／ タグ: '+esc(a.tags.join(', '))+'</div>'
+      +a.qa.map(x=>'<div class="mute" style="color:'+(x.level==='error'?'var(--ng)':'var(--warn)')+'">'+(x.level==='error'?'不合格: ':'注意: ')+esc(x.message)+'</div>').join('')
+      +'<details style="margin:8px 0"><summary class="mute" style="cursor:pointer">記事の本文を見る</summary><pre style="max-height:420px">'+esc(a.markdown)+'</pre></details>'
+      +'<div class="row"><button class="primary" data-pr="'+i+'"'+(errs.length?' disabled':'')+'>Qiita に PR を作る</button><span class="mute" id="prs'+i+'"></span></div></div>'}).join('')}
+$('dArt').onclick=async()=>{$('dArt').disabled=true;$('dArtState').textContent='作っています…（画像が無い場合は、先に画像を作ります）';
+  const r=await post('/api/publish/articles?id='+q());$('dArt').disabled=false;
+  if(r.error){$('dArtState').textContent='';alert(r.error);return}
+  arts=r.articles;$('dArtState').textContent=arts.length+'本の下書きができました';renderArts()};
+$('dArts').onclick=async e=>{const b=e.target.closest('button[data-pr]');if(!b)return;const a=arts[b.dataset.pr];
+  if(!confirm('qiita-devex12 に、記事「'+a.title+'」の PR を作ります（外部に公開されます）。マージはあなたが GitHub で行います。よろしいですか？'))return;
+  b.disabled=true;$('prs'+b.dataset.pr).textContent='作成中…';
+  const r=await post('/api/publish/qiita-pr?id='+q(),{slug:a.slug});
+  if(r.error){$('prs'+b.dataset.pr).textContent='';b.disabled=false;alert(r.error);return}
+  $('prs'+b.dataset.pr).innerHTML='PR を作りました: <a href="'+esc(r.url)+'" target="_blank" rel="noopener">'+esc(r.url)+'</a>'};
+$('dDeck').onclick=async()=>{$('dDeck').disabled=true;$('dDeckState').textContent='PDF を作っています…（数十秒かかります）';
+  const r=await post('/api/publish/slidepdf?id='+q());$('dDeck').disabled=false;
+  if(r.error){$('dDeckState').textContent='';alert(r.error);return}
+  $('dDeckState').textContent=r.decks.length+'本の PDF ができました';
+  $('dDecks').innerHTML=r.decks.map((d,i)=>'<div class="card" style="margin:10px 0 0"><b>'+esc(d.title)+'</b><div class="row" style="margin:6px 0"><a href="/pdf?id='+q()+'&f='+encodeURIComponent(d.name)+'" target="_blank" rel="noopener">PDF を開く（'+esc(d.name)+'）</a><button data-cp="'+i+'">説明文をコピー</button><button data-ct="'+i+'">タイトルをコピー</button></div><pre style="max-height:200px">'+esc(d.description)+'</pre></div>').join('');
+  window._decks=r.decks};
+$('dDecks').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const d=window._decks[b.dataset.cp??b.dataset.ct];await navigator.clipboard.writeText(b.dataset.cp!==undefined?d.description:d.title);b.textContent='コピーしました'};
+$('dReadme').onclick=async()=>{$('dReadme').disabled=true;$('dReadmeState').textContent='作っています…';
+  const r=await post('/api/publish/readme?id='+q());$('dReadme').disabled=false;
+  if(r.error){$('dReadmeState').textContent='';alert(r.error);return}
+  $('dReadmeState').textContent=r.files.length+'個のファイルを作りました。「4. 公開」でコミットしてください: '+r.files.join(', ');gitRefresh()};
+$('dPack').onclick=async()=>{const r=await post('/api/publish/videopack?id='+q());if(r.error){alert(r.error);return}
+  $('dPackText').style.display='block';$('dPackText').textContent=r.text;$('dCopy').style.display='';
+  $('dPackState').textContent=(r.mp4?'動画: '+r.mp4:'総集編が未生成です')};
+$('dCopy').onclick=async()=>{await navigator.clipboard.writeText($('dPackText').textContent);$('dPackState').textContent='コピーしました'};
 
 setInterval(()=>refresh(false),2000);setInterval(engine,10000);setInterval(gitRefresh,20000);init();
 </script></body></html>
