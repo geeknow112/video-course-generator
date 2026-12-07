@@ -5,6 +5,8 @@
   "scripts": {
     "course": "npx ts-node course.ts",
     "courses": "npx ts-node course.ts --list",
+    "concat": "npx ts-node concat.ts",
+    "ui": "npx ts-node ui.ts",
     "scan": "npx ts-node scan-course.ts",
     "prepare": "npx ts-node prepare-lecture.ts",
     "video": "npx ts-node generate-video-v3.ts",

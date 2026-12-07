@@ -7,6 +7,9 @@
  *   npm run course -- 003_kiro --only 1-1,1-2
  *   npm run course -- 001_cicd --from slides
  *   npm run course -- 001_cicd --force
+ *   npm run course -- 999_sample --dry-run          # VOICEVOX なしの検証（ダミー音声）
+ *   npm run course -- 999_sample --speed 1.2 --padding 0.3 --force
+ *   npm run course -- 999_sample --concat           # 全レッスン後に総集編とチャプターも作る
  *   npm run course -- --list
  *
  * 工程:
@@ -20,7 +23,8 @@
 
 import * as fs from 'fs';
 import { generateLessonAudio } from './lib/audio';
-import { Course, Lesson, lessonPaths, listCourseIds, loadCourse } from './lib/course';
+import { Course, Lesson, isDryRun, lessonPaths, listCourseIds, loadCourse } from './lib/course';
+import { concatCourse } from './lib/concat';
 import { prepareLesson } from './lib/prepare';
 import { renderLessonVideo } from './lib/render';
 import { buildSlideHtml } from './lib/slides';
@@ -36,6 +40,29 @@ interface Options {
   only: string[] | null;
   from: Step;
   force: boolean;
+  /** VOICEVOX を使わず、ダミー音声で最後まで通す。 */
+  dryRun: boolean;
+  /** 全レッスンの生成後に、総集編とチャプターを作る。 */
+  concat: boolean;
+  /** speedScale の上書き（CLI > 環境変数 COURSE_SPEED > YAML の voice.speedScale）。 */
+  speed: number | null;
+  /** スライド間の余白秒数の上書き（CLI > 環境変数 COURSE_PADDING > YAML の silenceDuration）。 */
+  padding: number | null;
+}
+
+/** 値を取るオプション。コース ID の判定で、その値を読み飛ばすために使う。 */
+const VALUE_FLAGS = ['--only', '--from', '--speed', '--padding'];
+
+function numberOption(argv: string[], flag: string, envName: string): number | null {
+  const index = argv.indexOf(flag);
+  const raw = index >= 0 ? argv[index + 1] : process.env[envName];
+  if (raw === undefined || raw === '') return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) {
+    console.error(`${index >= 0 ? flag : envName} には 0 以上の数値を指定してください: ${raw}`);
+    process.exit(1);
+  }
+  return value;
 }
 
 function parseArgs(argv: string[]): Options | null {
@@ -45,9 +72,10 @@ function parseArgs(argv: string[]): Options | null {
     return null;
   }
 
-  const courseId = argv.find((arg) => !arg.startsWith('--'));
+  const courseId = argv.find((arg, i) => !arg.startsWith('--') && !VALUE_FLAGS.includes(argv[i - 1]));
   if (!courseId) {
     console.log('Usage: npm run course -- <courseId> [--only 1-1,1-2] [--from audio|prepare|slides|video] [--force]');
+    console.log('                                    [--speed 1.2] [--padding 0.3] [--dry-run] [--concat]');
     console.log('       npm run course -- --list');
     process.exit(1);
   }
@@ -69,6 +97,10 @@ function parseArgs(argv: string[]): Options | null {
     only,
     from: (fromValue as Step) ?? 'audio',
     force: argv.includes('--force'),
+    dryRun: argv.includes('--dry-run'),
+    concat: argv.includes('--concat'),
+    speed: numberOption(argv, '--speed', 'COURSE_SPEED'),
+    padding: numberOption(argv, '--padding', 'COURSE_PADDING'),
   };
 }
 
@@ -124,13 +156,16 @@ async function runLesson(
   }
 
   // 3. スライド HTML
+  // 字幕を台本から作るコースは、台本の更新でも作り直す
+  const subtitleScript = course.subtitle?.enabled ? paths.script : undefined;
   const slideFresh =
     fs.existsSync(paths.slideHtml) &&
     fs.existsSync(paths.slideSource) &&
-    fs.statSync(paths.slideHtml).mtimeMs >= fs.statSync(paths.slideSource).mtimeMs;
+    fs.statSync(paths.slideHtml).mtimeMs >= fs.statSync(paths.slideSource).mtimeMs &&
+    (!subtitleScript || fs.statSync(paths.slideHtml).mtimeMs >= fs.statSync(subtitleScript).mtimeMs);
   if (shouldRun('slides', options.from) && (options.force || !slideFresh)) {
     console.log(`  [slides]  ${lesson.id}`);
-    buildSlideHtml(paths.slideSource, paths.slideHtml);
+    buildSlideHtml(paths.slideSource, paths.slideHtml, { subtitleScript });
     performed.push('slides');
   }
 
@@ -161,7 +196,12 @@ async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   if (!options) return;
 
+  if (options.dryRun) process.env.COURSE_DRY_RUN = '1';
+
   const course = loadCourse(options.courseId);
+  // 速度と余白の上書き。音声は生成済みだとスキップされるため、反映には --force が要る
+  if (options.speed !== null) course.voice = { ...course.voice, speedScale: options.speed };
+  if (options.padding !== null) course.silenceDuration = options.padding;
   const lessons = options.only
     ? course.lessons.filter((lesson) => options.only!.includes(lesson.id))
     : course.lessons;
@@ -172,7 +212,12 @@ async function main(): Promise<void> {
   }
 
   console.log(`=== ${course.title} (${course.id}) ===`);
-  console.log(`対象 ${lessons.length}レッスン / 音声配置: ${course.audioLayout}\n`);
+  console.log(`対象 ${lessons.length}レッスン / 音声配置: ${course.audioLayout}`);
+  console.log(
+    `速度 ${course.voice?.speedScale ?? '既定(1.2)'} / 余白 ${course.silenceDuration}秒` +
+      (isDryRun() ? ' / ドライラン（ダミー音声。audio/_dryrun と output/*_dryrun に出力）' : '') +
+      '\n'
+  );
 
   // 音声が必要なレッスンを先に洗い出す。
   // 1件も無ければ VOICEVOX を起動していなくても最後まで通せる。
@@ -186,8 +231,8 @@ async function main(): Promise<void> {
     shouldRun('audio', options.from) &&
     (options.force || Array.from(audioNeeded.values()).some(Boolean));
 
-  if (willGenerateAudio) {
-    await assertVoicevoxRunning();
+  if (willGenerateAudio && !isDryRun()) {
+    await assertVoicevoxRunning(course.host);
   }
 
   const results: LessonResult[] = [];
@@ -212,6 +257,11 @@ async function main(): Promise<void> {
   }
 
   if (failed.length > 0) process.exit(1);
+
+  if (options.concat) {
+    console.log('\n=== 総集編 ===');
+    concatCourse(course, lessons);
+  }
 }
 
 main().catch((error) => {

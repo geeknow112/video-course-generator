@@ -109,16 +109,16 @@ export function resolvePython(): string {
 export const VOICEVOX_HOST = process.env.VOICEVOX_HOST ?? 'http://localhost:50021';
 
 /** VOICEVOX が起動しているかを確認する。音声生成の前に必ず呼ぶ。 */
-export async function assertVoicevoxRunning(): Promise<void> {
+export async function assertVoicevoxRunning(host: string = VOICEVOX_HOST): Promise<void> {
   try {
-    const response = await fetch(`${VOICEVOX_HOST}/version`, {
+    const response = await fetch(`${host}/version`, {
       signal: AbortSignal.timeout(3000),
     });
     if (!response.ok) throw new Error(`status ${response.status}`);
   } catch {
     throw new Error(
-      `VOICEVOX に接続できません (${VOICEVOX_HOST})。\n` +
-        'VOICEVOX を起動してから再実行してください。'
+      `音声エンジン（VOICEVOX / AivisSpeech）に接続できません (${host})。\n` +
+        'アプリを起動してから再実行してください。'
     );
   }
 }

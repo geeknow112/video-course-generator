@@ -7,7 +7,7 @@
 
 import { execFileSync } from 'child_process';
 import * as path from 'path';
-import { Course, Lesson, REPO_ROOT, VoiceParams, lessonPaths } from './course';
+import { Course, Lesson, REPO_ROOT, VoiceParams, isDryRun, lessonPaths } from './course';
 import { VOICEVOX_HOST, resolvePython } from './tools';
 
 // course.voice のキー → generate_slide_audio.py のCLI引数名。
@@ -45,8 +45,11 @@ export function generateLessonAudio(course: Course, lesson: Lesson, verbose = fa
       '--output-dir', outputDir,
       '--lecture-id', lesson.id,
       '--speaker', String(course.speakerId),
-      '--host', VOICEVOX_HOST,
+      '--host', course.host ?? VOICEVOX_HOST,
       ...voiceArgs(course.voice),
+      ...(course.clarity ? ['--clarity', '--clarity-level', String(course.clarity)] : []),
+      // ドライラン: VOICEVOX を使わず、文字数から見積もった長さの無音を作る
+      ...(isDryRun() ? ['--dummy'] : []),
     ],
     { stdio: verbose ? 'inherit' : 'pipe' }
   );

@@ -13,7 +13,10 @@ import time
 import wave
 from pathlib import Path
 
-import requests
+try:
+    import requests
+except ImportError:  # --dummy（ドライラン）では不要
+    requests = None
 
 # VOICEVOX設定（--host / --speaker、または環境変数で上書きできる）
 VOICEVOX_HOST = os.environ.get("VOICEVOX_HOST", "http://localhost:50021")
@@ -25,7 +28,9 @@ SPEAKER_ID = 2  # 四国めたん ノーマル
 # prePhonemeLength/postPhonemeLength は center 音源の再現に必要な値
 # （社長からの指示文には明記されていないが、比較試聴で聴いていた音源はこの値で
 #  生成されている。詳細は audio/_quality_test_v2/README.md 参照）。
-DEFAULT_SPEED_SCALE = 1.2
+# speedScale は環境変数 VOICEVOX_SPEED_SCALE でも上書きできる（CLIの --speed が優先）。
+# 既定 1.2 は講座動画向け。解説動画向けは 1.15〜1.2 を想定（コースYAMLの voice.speedScale でも指定可）。
+DEFAULT_SPEED_SCALE = float(os.environ.get("VOICEVOX_SPEED_SCALE", "1.2"))
 DEFAULT_INTONATION_SCALE = 0.7
 DEFAULT_PITCH_SCALE = 0.03
 DEFAULT_PAUSE_LENGTH_SCALE = 0.8
@@ -48,8 +53,139 @@ QUERY_OVERRIDES = {
 }
 
 
+# ドライラン用ダミー音声。VOICEVOX が無い環境で、パイプライン全体を検証するためのもの。
+DUMMY = False
+CLARITY = False
+CLARITY_LEVEL = 1
+DUMMY_CHARS_PER_SEC = 7.0  # 通常速度で1秒に読む文字数の目安
+DUMMY_RATE = 24000         # VOICEVOX の出力と同じサンプリングレート
+
+
+def dummy_speech(text: str, output_path: Path) -> float:
+    """文字数と speedScale から長さを見積もり、無音の WAV を作る（実際の読み上げ時間の近似）。"""
+    speed = QUERY_OVERRIDES.get("speedScale") or 1.0
+    duration = max(1.0, len(text) / (DUMMY_CHARS_PER_SEC * speed) + 0.3)
+    with wave.open(str(output_path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(DUMMY_RATE)
+        w.writeframes(b"\x00\x00" * int(DUMMY_RATE * duration))
+    return duration
+
+
+# Windows 標準の音声合成（SAPI / System.Speech）。--engine winsapi で使う。Windows 専用。
+ENGINE = "voicevox"
+WIN_VOICE = None  # 声の名前（部分一致）。未指定なら、入っている日本語の声の最初のもの
+
+
+def winsapi_speech(text: str, output_path: Path) -> float:
+    """Windows 標準の音声で読み上げ、WAV に保存する（PowerShell の System.Speech を使う）。"""
+    import math
+    import subprocess
+    import tempfile
+
+    speed = QUERY_OVERRIDES.get("speedScale") or 1.0
+    rate = max(-10, min(10, round(math.log(speed) / math.log(1.1))))  # SAPI の Rate は -10〜10
+    with tempfile.TemporaryDirectory() as tmp:
+        text_file = Path(tmp) / "t.txt"
+        text_file.write_text(text, encoding="utf-8")
+        script = (
+            "$ErrorActionPreference='Stop';"
+            "Add-Type -AssemblyName System.Speech;"
+            "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer;"
+            "$vs=@($s.GetInstalledVoices() | Where-Object {$_.VoiceInfo.Culture.Name -eq 'ja-JP'});"
+            "if($env:WIN_VOICE){$vs=@($vs | Where-Object {$_.VoiceInfo.Name -like ('*'+$env:WIN_VOICE+'*')})};"
+            "if($vs.Count -eq 0){throw '日本語の声が見つかりません（--list-voices で確認）'};"
+            "$s.SelectVoice($vs[0].VoiceInfo.Name);"
+            f"$s.Rate={rate};"
+            "$s.SetOutputToWaveFile($env:OUT_WAV);"
+            "$t=[System.IO.File]::ReadAllText($env:IN_TXT,[System.Text.Encoding]::UTF8);"
+            "$s.Speak($t);$s.Dispose()"
+        )
+        env = dict(os.environ, OUT_WAV=str(output_path), IN_TXT=str(text_file), WIN_VOICE=WIN_VOICE or "")
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", script], env=env, capture_output=True)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout).decode("utf-8", errors="replace").strip())
+    with wave.open(str(output_path), "rb") as w:
+        return w.getnframes() / float(w.getframerate())
+
+
+def edge_speech(text: str, output_path: Path) -> float:
+    """Edge の高品質な声（ja-JP-NanamiNeural など）で読み上げ、WAV に保存する。
+    edge-tts（pip install edge-tts）を使う。インターネット接続が必要。"""
+    import asyncio
+    import subprocess
+    import tempfile
+
+    try:
+        import edge_tts
+    except ImportError:
+        raise RuntimeError("edge-tts が必要です: pip install edge-tts")
+
+    speed = QUERY_OVERRIDES.get("speedScale") or 1.0
+    rate = f"{round((speed - 1.0) * 100):+d}%"
+    voice = WIN_VOICE or "ja-JP-NanamiNeural"
+    ffmpeg = os.environ.get("FFMPEG_PATH") or "ffmpeg"
+    with tempfile.TemporaryDirectory() as tmp:
+        mp3 = Path(tmp) / "t.mp3"
+        asyncio.run(edge_tts.Communicate(text, voice, rate=rate).save(str(mp3)))
+        # edge-tts の元音声は 24kHz・低ビットレートの MP3 で、こもって聞こえやすい。
+        # 低音を少し削り、こもりの帯域（約 300Hz）を抑え、子音の帯域（約 3.5kHz）と高域を持ち上げて明瞭にする。
+        # 環境変数 EDGE_CLARITY=0 で無効（そのまま変換）。
+        clarity = os.environ.get("EDGE_CLARITY", "1") != "0"
+        chain = ("highpass=f=80,equalizer=f=300:t=q:w=1:g=-2,equalizer=f=3500:t=q:w=1:g=3,"
+                 "treble=g=3:f=6000,loudnorm=I=-16:TP=-1.5:LRA=11")
+        cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", str(mp3)]
+        if clarity:
+            cmd += ["-af", chain]
+        subprocess.run(cmd + ["-ar", "24000", "-ac", "1", str(output_path)], check=True)
+    with wave.open(str(output_path), "rb") as w:
+        return w.getnframes() / float(w.getframerate())
+
+
+def list_winsapi_voices() -> None:
+    import subprocess
+
+    script = (
+        "Add-Type -AssemblyName System.Speech;"
+        "(New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | "
+        "ForEach-Object {$_.VoiceInfo.Name + ' (' + $_.VoiceInfo.Culture.Name + ')'}"
+    )
+    subprocess.run(["powershell", "-NoProfile", "-Command", script])
+
+
 def text_to_speech(text: str, output_path: Path) -> float:
     """テキストを音声に変換してWAVファイルを保存"""
+    if DUMMY:
+        return dummy_speech(text, output_path)
+    if ENGINE == "winsapi":
+        return winsapi_speech(text, output_path)
+    if ENGINE == "edge":
+        return edge_speech(text, output_path)
+    if requests is None:
+        raise RuntimeError("requests が必要です（pip install requests）。VOICEVOXなしで検証するなら --dummy")
+    return voicevox_speech(text, output_path)
+
+
+def apply_clarity(path: Path) -> None:
+    """ffmpeg で音をクリアにする（低域カット・こもり帯域を抑制・子音帯域と高域を持ち上げ・音量を揃える）。"""
+    import subprocess
+
+    ffmpeg = os.environ.get("FFMPEG_PATH") or "ffmpeg"
+    levels = {
+        1: "highpass=f=70,equalizer=f=250:t=q:w=1:g=-2,equalizer=f=3500:t=q:w=1:g=2.5,treble=g=2:f=7000",
+        2: "highpass=f=90,equalizer=f=200:t=q:w=1:g=-3,equalizer=f=400:t=q:w=1.2:g=-3,equalizer=f=3000:t=q:w=1:g=4,"
+           "equalizer=f=5000:t=q:w=1:g=3,treble=g=4:f=7000",
+        3: "highpass=f=110,equalizer=f=200:t=q:w=1:g=-4,equalizer=f=450:t=q:w=1.2:g=-4,equalizer=f=3000:t=q:w=1:g=5,"
+           "equalizer=f=5000:t=q:w=1:g=4,treble=g=6:f=6500,acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80",
+    }
+    chain = levels.get(CLARITY_LEVEL, levels[1]) + ",loudnorm=I=-16:TP=-1.5:LRA=11"
+    tmp = path.with_suffix(".clarity.wav")
+    subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(path), "-af", chain, "-ac", "1", str(tmp)], check=True)
+    tmp.replace(path)
+
+
+def voicevox_speech(text: str, output_path: Path) -> float:
     # 音声合成用クエリを作成
     query_response = requests.post(
         f"{VOICEVOX_HOST}/audio_query",
@@ -74,7 +210,9 @@ def text_to_speech(text: str, output_path: Path) -> float:
     # WAVファイルを保存
     with open(output_path, "wb") as f:
         f.write(synthesis_response.content)
-    
+    if CLARITY:
+        apply_clarity(output_path)
+
     # 音声の長さを取得
     with wave.open(str(output_path), "rb") as wav_file:
         frames = wav_file.getnframes()
@@ -183,12 +321,16 @@ def generate_slide_audio(script_path: Path, output_dir: Path, lecture_id: str):
 
 def main():
     # コース定義から渡された値でグローバル設定を上書きするため先に宣言する
-    global SPEAKER_ID, VOICEVOX_HOST
+    global SPEAKER_ID, VOICEVOX_HOST, DUMMY, ENGINE, WIN_VOICE, CLARITY, CLARITY_LEVEL
 
     parser = argparse.ArgumentParser(description="スライド単位音声生成")
-    parser.add_argument("--script", required=True, help="台本ファイルのパス")
-    parser.add_argument("--output-dir", required=True, help="出力ディレクトリ")
-    parser.add_argument("--lecture-id", required=True, help="レクチャーID（例: 3-1）")
+    parser.add_argument("--list-voices", action="store_true", help="Windows に入っている声の一覧を出して終了")
+    parser.add_argument("--engine", choices=["voicevox", "winsapi", "edge"], default="voicevox",
+                        help="音声エンジン。winsapi は Windows 標準（Windows 専用）、edge は Edge の高品質な声（edge-tts が必要）")
+    parser.add_argument("--voice", default=None, help="声の名前。winsapi は部分一致（例: Haruka）、edge は正式名（例: ja-JP-NanamiNeural）")
+    parser.add_argument("--script", help="台本ファイルのパス")
+    parser.add_argument("--output-dir", help="出力ディレクトリ")
+    parser.add_argument("--lecture-id", help="レクチャーID（例: 3-1）")
     parser.add_argument("--speaker", type=int, default=SPEAKER_ID,
                         help=f"VOICEVOXの話者ID（既定: {SPEAKER_ID} 四国めたん ノーマル）")
     parser.add_argument("--host", default=VOICEVOX_HOST,
@@ -210,7 +352,24 @@ def main():
     parser.add_argument("--post-phoneme-length", type=float, default=DEFAULT_POST_PHONEME_LENGTH,
                         help=f"postPhonemeLength（既定: {DEFAULT_POST_PHONEME_LENGTH}）")
 
+    parser.add_argument("--clarity", action="store_true",
+                        help="ffmpegで音をクリアにする後処理をかける（VOICEVOX/AivisSpeech用）")
+    parser.add_argument("--clarity-level", type=int, choices=[1, 2, 3], default=1,
+                        help="--clarity の強さ（1=弱 2=中 3=強。既定1）")
+    parser.add_argument("--dummy", action="store_true",
+                        help="VOICEVOXを使わず、文字数から見積もった長さの無音WAVを作る（ドライラン用）")
+
     args = parser.parse_args()
+    DUMMY = args.dummy
+    CLARITY_LEVEL = args.clarity_level
+    CLARITY = args.clarity or os.environ.get("VOICE_CLARITY") == "1"
+    ENGINE = args.engine
+    WIN_VOICE = args.voice
+    if args.list_voices:
+        list_winsapi_voices()
+        return
+    if not (args.script and args.output_dir and args.lecture_id):
+        parser.error("--script, --output-dir, --lecture-id は必須です")
 
     SPEAKER_ID = args.speaker
     VOICEVOX_HOST = args.host
